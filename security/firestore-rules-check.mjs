@@ -3,16 +3,22 @@ import { after, before, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { assertFails, assertSucceeds, initializeTestEnvironment } from "@firebase/rules-unit-testing";
-import { collection, doc, getDoc, getDocs, query, setDoc, updateDoc, where } from "firebase/firestore";
+import { collection, doc, getDoc, getDocs, query, setDoc, updateDoc, where, serverTimestamp, deleteDoc } from "firebase/firestore";
 
 const projectId = "demo-bkk-cutz-security";
 let env;
 const as = (uid) => env.authenticatedContext(uid).firestore();
 const guest = () => env.unauthenticatedContext().firestore();
+const businessDate = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Bangkok", year: "numeric", month: "2-digit", day: "2-digit",
+}).format(new Date());
 const sale = (branchId, id = "sale") => ({
-  id, branchId, dateKey: "2026-12-23", barberId: "fixture-barber",
+  id, branchId, branchName: branchId === "one" ? "One" : branchId === "two" ? "Two" : "Closed",
+  dateKey: businessDate, barberId: "fixture-barber", barberName: "Fixture",
+  serviceGroup: "fixture", createdAt: new Date().toISOString(), createdAtServer: serverTimestamp(),
+  services: [{ id: "fixture-service", serviceCode: null, name: "Haircut", type: "fixed", price: 100, basePrice: 100 }],
   serviceTotal: 100, total: 100, tipAmount: 0, grandTotal: 100,
-  paymentMethod: "cash", source: "pos",
+  paymentMethod: "cash", slipStoragePath: null, source: "pos",
 });
 
 before(async () => {
@@ -38,10 +44,12 @@ beforeEach(async () => {
       setDoc(doc(db, "branches", "two"), { name: "Two", active: true, serviceGroup: "fixture" }),
       setDoc(doc(db, "branches", "closed"), { name: "Closed", active: false, serviceGroup: "fixture" }),
       setDoc(doc(db, "barbers", "fixture-barber"), { name: "Fixture", pin: "1234", active: true }),
+      setDoc(doc(db, "barber_presence", "fixture-barber"), { barberId: "fixture-barber", barberName: "Fixture", branchId: "one", branchName: "One", dateKey: businessDate, active: true, checkInAt: serverTimestamp(), updatedAt: serverTimestamp(), checkInMethod: "pin" }),
+      setDoc(doc(db, "services", "fixture-service"), { groupId: "fixture", name: "Haircut", type: "fixed", price: 100, active: true, sortOrder: 1 }),
       setDoc(doc(db, "transactions", "sale-one"), sale("one", "sale-one")),
       setDoc(doc(db, "transactions", "sale-two"), sale("two", "sale-two")),
-      setDoc(doc(db, "daily_closings", "one_2026-12-23"), { branchId: "one", dateKey: "2026-12-23", actualCash: 100 }),
-      setDoc(doc(db, "daily_closings", "two_2026-12-23"), { branchId: "two", dateKey: "2026-12-23", actualCash: 100 }),
+      setDoc(doc(db, "daily_closings", "one_2026-12-22"), { branchId: "one", dateKey: "2026-12-22", actualCash: 100 }),
+      setDoc(doc(db, "daily_closings", "two_2026-12-22"), { branchId: "two", dateKey: "2026-12-22", actualCash: 100 }),
     ]);
   });
 });
@@ -57,8 +65,11 @@ test("anonymous users cannot read sales", async () => {
 test("branch can query its own daily sales", async () => {
   const db = as("branch-one");
   const rows = await assertSucceeds(getDocs(query(collection(db, "transactions"),
-    where("branchId", "==", "one"), where("dateKey", "==", "2026-12-23"))));
+    where("branchId", "==", "one"), where("dateKey", "==", businessDate))));
   assert.equal(rows.size, 1);
+});
+test("branch can create a well-formed sale for its own branch", async () => {
+  await assertSucceeds(setDoc(doc(as("branch-one"), "transactions", "new-sale"), sale("one", "new-sale")));
 });
 test("admin can read sales in all branches", async () => {
   const rows = await assertSucceeds(getDocs(collection(as("admin"), "transactions")));
@@ -74,18 +85,17 @@ test("branch cannot promote its own account", async () => {
   await assertFails(updateDoc(doc(as("branch-one"), "users", "branch-one"), { role: "admin" }));
 });
 test("branch cannot hard-delete original sale", async () => {
-  const { deleteDoc } = await import("firebase/firestore");
   await assertFails(deleteDoc(doc(as("branch-one"), "transactions", "sale-one")));
 });
 
 // Desired invariants: intentionally red until the related rules/workflows are fixed.
 // Do not relax these assertions just to make the suite green.
 test("branch cannot overwrite another branch's cash closing", async () => {
-  await assertFails(updateDoc(doc(as("branch-one"), "daily_closings", "two_2026-12-23"),
+  await assertFails(updateDoc(doc(as("branch-one"), "daily_closings", "two_2026-12-22"),
     { branchId: "one", actualCash: 0 }));
 });
 test("branch cannot edit a submitted cash closing", async () => {
-  await assertFails(updateDoc(doc(as("branch-one"), "daily_closings", "one_2026-12-23"),
+  await assertFails(updateDoc(doc(as("branch-one"), "daily_closings", "one_2026-12-22"),
     { actualCash: 0 }));
 });
 test("negative sale is rejected at the database boundary", async () => {
