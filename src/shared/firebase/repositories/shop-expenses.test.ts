@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+// These unit tests exercise validation/pure helpers only. Never initialize live Firebase.
+vi.mock("../client", () => ({ db: {} }));
 import { createShopExpenseId, saveShopExpense } from "./shop-expenses";
 
 describe("shop-expenses repository", () => {
