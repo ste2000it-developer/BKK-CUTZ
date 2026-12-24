@@ -13,8 +13,8 @@ function fixture() {
   return { deps, attempt: createPaymentAttempt(branch, checkout, deps), file: new File(["file"], "slip.png", { type: "image/png" }) };
 }
 describe("payment contract", () => {
-  it("keeps transaction fields, totals, discounts, snapshots, local date and ISO time", () => {
-    const now = new Date(2026, 9, 2, 12);
+  it("keeps transaction fields, totals, discounts, snapshots, Bangkok date and ISO time", () => {
+    const now = new Date("2026-10-02T05:00:00Z");
     expect(makeTransaction(branch, checkout, "scan", 20.6, "id", now)).toEqual({
       id: "id", branchId: "b", branchName: "Branch", serviceGroup: "g", barberId: "a", barberName: "Barber", services: checkout.services,
       serviceTotal: 100, total: 100, tipAmount: 21, grandTotal: 121, paymentMethod: "scan", slipStoragePath: null,
@@ -22,6 +22,15 @@ describe("payment contract", () => {
     });
     expect(makeTransaction(branch, checkout, "cash", 80, "id", now).tipAmount).toBe(0);
     expect([-1, NaN, Infinity, "bad"].map(normalizedTip)).toEqual([0, 0, 0, 0]);
+  });
+  it("uses Thailand midnight across device timezones and rejects oversized service lists before saving", () => {
+    const before = new Date("2026-10-08T16:59:59Z");
+    const after = new Date("2026-10-08T17:00:00Z");
+    expect(makeTransaction(branch, checkout, "cash", 0, "before", before).dateKey).toBe("2026-10-08");
+    expect(makeTransaction(branch, checkout, "cash", 0, "after", after).dateKey).toBe("2026-10-09");
+    const items = Array.from({ length: 13 }, (_, i) => ({ ...checkout.services[0], id: "service-" + i }));
+    expect(() => makeTransaction(branch, { ...checkout, services: items }, "cash", 0, "too-many", after))
+      .toThrow("ไม่เกิน 12 รายการ");
   });
   it("cash never uploads or includes tip", async () => {
     const f = fixture(); const result = await f.attempt("cash", 90, f.file, () => true);
