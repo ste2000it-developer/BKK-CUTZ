@@ -1,5 +1,12 @@
 rules_version = '2';
 
+// Phase 1 financial-boundary hardening (prototype; review before deployment).
+// Existing user roles are stored in users/{uid}; branch accounts also require an active branches/{branchId}.
+// New POS sales use the existing PosTransaction snapshot + createdAtServer (server timestamp).
+// Sales have bounded selected-service maps; signed discount lines remain valid, but totals must agree.
+// daily_closings/{branchId}_{dateKey} contains a single immutable cash summary and closing actor.
+// Existing attendance, admin and legacy device contracts remain intact pending their separate migration.
+
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -32,13 +39,197 @@ service cloud.firestore {
       return isActiveUser()
         && get(
           /databases/$(database)/documents/users/$(request.auth.uid)
-        ).data.role == "branch";
+        ).data.role == "branch"
+        && myBranchId() is string
+        && myBranchId().size() > 0
+        && get(/databases/$(database)/documents/branches/$(myBranchId())).data.active == true;
     }
 
     function myBranchId() {
       return get(
         /databases/$(database)/documents/users/$(request.auth.uid)
       ).data.branchId;
+    }
+
+
+    // Financial writes use immutable account scope, not a branch ID supplied as authority.
+    function textLength(v, min, max) {
+      return v is string && v.size() >= min && v.size() <= max;
+    }
+
+    function validId(v) {
+      return textLength(v, 1, 256) && v.matches('[^/]+');
+    }
+
+    function validDate(v) {
+      return v is string && v.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}');
+    }
+
+    function pad2(v) {
+      return (v < 10 ? "0" : "") + string(v);
+    }
+
+    // Business days are in Bangkok, not the timezone configured on a POS device.
+    function todayBangkok() {
+      let local = request.time + duration.value(7, 'h');
+      return string(local.year()) + "-" + pad2(local.month()) + "-" + pad2(local.day());
+    }
+
+    function currentBusinessDate(v) {
+      return validDate(v) && v == todayBangkok();
+    }
+
+    function money(v) {
+      return v is number && v >= 0 && v <= 100000000;
+    }
+
+    function signedMoney(v) {
+      return v is number && v >= -100000000 && v <= 100000000;
+    }
+
+    function sameMoney(a, b) {
+      // Allow only sub-satang floating point residue, not a one-satang difference.
+      return math.abs(a - b) < 0.0001;
+    }
+
+    function validIsoDateTime(v) {
+      return textLength(v, 20, 32) && v.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,3})?Z');
+    }
+
+    function dayIsOpen(branchId, dateKey) {
+      return !existsAfter(/databases/$(database)/documents/daily_closings/$(branchId + "_" + dateKey));
+    }
+
+    function activeBarberAtBranch(barberId, branchId, dateKey, barberName) {
+      let presence = get(/databases/$(database)/documents/barber_presence/$(barberId)).data;
+      return presence.active == true
+        && presence.branchId == branchId
+        && presence.dateKey == dateKey
+        && presence.barberName == barberName;
+    }
+
+    function validSelectedService(row) {
+      return row is map
+        && row.keys().hasAll(["id", "serviceCode", "name", "type", "price", "basePrice"])
+        && row.keys().hasOnly(["id", "serviceCode", "name", "type", "price", "basePrice", "detail", "discountAmount", "targetServiceCode", "discountPercent"])
+        && validId(row.id) && (row.serviceCode == null || textLength(row.serviceCode, 1, 128))
+        && textLength(row.name, 1, 256) && textLength(row.type, 1, 32)
+        && signedMoney(row.price) && money(row.basePrice)
+        && (!("detail" in row) || textLength(row.detail, 0, 500))
+        && (!("discountAmount" in row) || money(row.discountAmount))
+        && (!("targetServiceCode" in row) || row.targetServiceCode == null || textLength(row.targetServiceCode, 1, 128))
+        && (!("discountPercent" in row) || (row.discountPercent is number && row.discountPercent >= 0 && row.discountPercent <= 100))
+        && (row.type in ["free_cut", "half_cut"]
+              ? row.price <= 0 && "discountAmount" in row && sameMoney(row.price, -row.discountAmount)
+              : row.price >= 0);
+    }
+
+    function validServiceAt(items, i) {
+      return items.size() <= i || validSelectedService(items[i]);
+    }
+
+    function servicePriceAt(items, i) {
+      return items.size() <= i ? 0 : items[i].price;
+    }
+
+    function validServiceList(items) {
+      // Rules cannot iterate arbitrary lists. Bound to 12 distinct selected items,
+      // validating every entry; the POS applies the same cap before taking payment.
+      return items is list && items.size() > 0 && items.size() <= 12
+        && validServiceAt(items, 0)
+        && validServiceAt(items, 1)
+        && validServiceAt(items, 2)
+        && validServiceAt(items, 3)
+        && validServiceAt(items, 4)
+        && validServiceAt(items, 5)
+        && validServiceAt(items, 6)
+        && validServiceAt(items, 7)
+        && validServiceAt(items, 8)
+        && validServiceAt(items, 9)
+        && validServiceAt(items, 10)
+        && validServiceAt(items, 11);
+    }
+
+    function serviceSum(items) {
+      return servicePriceAt(items, 0)
+        + servicePriceAt(items, 1)
+        + servicePriceAt(items, 2)
+        + servicePriceAt(items, 3)
+        + servicePriceAt(items, 4)
+        + servicePriceAt(items, 5)
+        + servicePriceAt(items, 6)
+        + servicePriceAt(items, 7)
+        + servicePriceAt(items, 8)
+        + servicePriceAt(items, 9)
+        + servicePriceAt(items, 10)
+        + servicePriceAt(items, 11);
+    }
+
+    function sanitizedSegment(v) {
+      return v.trim().replace('[^a-zA-Z0-9_-]', '_');
+    }
+
+    function validSale(data, id) {
+      return data.keys().hasAll(["id", "branchId", "branchName", "serviceGroup", "barberId", "barberName", "services",
+          "serviceTotal", "total", "tipAmount", "grandTotal", "paymentMethod", "slipStoragePath", "dateKey", "createdAt", "source", "createdAtServer"])
+        && data.keys().hasOnly(["id", "branchId", "branchName", "serviceGroup", "barberId", "barberName", "services",
+          "serviceTotal", "total", "tipAmount", "grandTotal", "paymentMethod", "slipStoragePath", "dateKey", "createdAt", "source", "createdAtServer"])
+        && data.id == id && validId(id) && validId(data.branchId) && validId(data.barberId)
+        && textLength(data.branchName, 1, 256) && textLength(data.barberName, 1, 256)
+        && textLength(data.serviceGroup, 1, 256)
+        && currentBusinessDate(data.dateKey) && validIsoDateTime(data.createdAt)
+        && data.createdAtServer == request.time && data.source == "pos"
+        && money(data.total) && money(data.serviceTotal) && money(data.tipAmount) && money(data.grandTotal)
+        && sameMoney(data.total, data.serviceTotal)
+        && sameMoney(data.grandTotal, data.serviceTotal + data.tipAmount)
+        && validServiceList(data.services)
+        && validServiceTotal(data.services, data.serviceTotal)
+        && ((data.paymentMethod == "cash" && data.tipAmount == 0 && data.slipStoragePath == null)
+          || (data.paymentMethod == "scan"
+            && data.slipStoragePath == "payment_slips/" + sanitizedSegment(data.branchId) + "/" + data.dateKey + "/" + sanitizedSegment(id) + ".jpg"));
+    }
+
+    function validServiceTotal(items, total) {
+      let sum = serviceSum(items);
+      return sameMoney(total, sum < 0 ? 0 : sum);
+    }
+
+    function validClosing(data, id) {
+      return data.keys().hasAll(["id", "branchId", "branchName", "businessDate", "dateKey", "cashSales", "shopExpenses",
+          "cashTipWithdrawals", "expectedCash", "actualCash", "difference", "cashClosingVersion", "closedByBarberId", "closedByBarberName", "closedAt", "closedBarberCount"])
+        && data.keys().hasOnly(["id", "branchId", "branchName", "businessDate", "dateKey", "cashSales", "shopExpenses",
+          "cashTipWithdrawals", "expectedCash", "actualCash", "difference", "cashClosingVersion", "closedByBarberId", "closedByBarberName", "closedAt", "closedBarberCount"])
+        && validId(data.branchId) && data.id == id && id == data.branchId + "_" + data.dateKey
+        && currentBusinessDate(data.dateKey) && data.businessDate == data.dateKey
+        && textLength(data.branchName, 1, 256) && validId(data.closedByBarberId)
+        && textLength(data.closedByBarberName, 1, 256) && data.closedAt == request.time
+        && data.cashClosingVersion == 1 && data.closedBarberCount is int
+        && data.closedBarberCount >= 1 && data.closedBarberCount <= 200
+        && money(data.cashSales) && money(data.shopExpenses) && money(data.cashTipWithdrawals)
+        && money(data.actualCash) && signedMoney(data.expectedCash) && signedMoney(data.difference)
+        && sameMoney(data.expectedCash, data.cashSales - data.shopExpenses - data.cashTipWithdrawals)
+        && sameMoney(data.difference, data.actualCash - data.expectedCash);
+    }
+
+    function validPosExpense(data, id) {
+      return data.keys().hasAll(["id", "branchId", "branchName", "barberId", "barberName", "amount", "reason", "note", "dateKey", "createdAt", "source"])
+        && data.keys().hasOnly(["id", "branchId", "branchName", "barberId", "barberName", "amount", "reason", "note", "dateKey", "createdAt", "source"])
+        && data.id == id && validId(id) && validId(data.branchId) && textLength(data.branchName, 1, 256)
+        && textLength(data.barberId, 0, 256) && textLength(data.barberName, 1, 256)
+        && money(data.amount) && data.amount > 0 && textLength(data.reason, 1, 500) && textLength(data.note, 0, 1000)
+        && data.source == "pos" && currentBusinessDate(data.dateKey) && validIsoDateTime(data.createdAt);
+    }
+
+    function validPosTip(data, id) {
+      return data.keys().hasAll(["id", "branchId", "branchName", "barberId", "barberName", "amount", "reason", "note", "dateKey", "createdAt", "source", "type", "status", "createdByUid", "createdByEmail"])
+        && data.keys().hasOnly(["id", "branchId", "branchName", "barberId", "barberName", "amount", "reason", "note", "dateKey", "createdAt", "source", "type", "status", "createdByUid", "createdByEmail"])
+        && data.id == id && validId(id) && validId(data.branchId) && textLength(data.branchName, 1, 256)
+        && validId(data.barberId) && textLength(data.barberName, 1, 256)
+        && money(data.amount) && data.amount > 0 && textLength(data.reason, 0, 500) && textLength(data.note, 0, 1000)
+        && data.source == "pos" && data.type == "tip" && data.status == "active"
+        && (data.createdByUid == "" || data.createdByUid == request.auth.uid)
+        && textLength(data.createdByEmail, 0, 320)
+        && currentBusinessDate(data.dateKey) && validIsoDateTime(data.createdAt);
     }
 
     match /users/{userId} {
@@ -196,18 +387,23 @@ service cloud.firestore {
           && resource.data.branchId == myBranchId()
         );
 
-      allow create: if isBranch()
-        && request.resource.data.branchId == myBranchId();
+      allow create: if validClosing(request.resource.data, closingId)
+        && (isAdmin() || (isBranch() && request.resource.data.branchId == myBranchId()
+          && activeBarberAtBranch(request.resource.data.closedByBarberId, myBranchId(),
+            request.resource.data.dateKey, request.resource.data.closedByBarberName)));
 
-      allow update: if isBranch()
-        && request.resource.data.branchId == myBranchId();
-
-      allow create, update, delete: if isAdmin();
+      // No client (including an admin) can silently rewrite or erase a submitted close.
+      // A future audited correction workflow must append a separate record.
+      allow update, delete: if false;
     }
 
     match /transactions/{transactionId} {
       allow create: if isBranch()
-        && request.resource.data.branchId == myBranchId();
+        && request.resource.data.branchId == myBranchId()
+        && validSale(request.resource.data, transactionId)
+        && get(/databases/$(database)/documents/branches/$(myBranchId())).data.serviceGroup == request.resource.data.serviceGroup
+        && activeBarberAtBranch(request.resource.data.barberId, myBranchId(), request.resource.data.dateKey, request.resource.data.barberName)
+        && dayIsOpen(myBranchId(), request.resource.data.dateKey);
 
       allow read: if isAdmin()
         || (
@@ -220,17 +416,18 @@ service cloud.firestore {
       allow update: if isBranch()
         && resource.data.branchId == myBranchId()
         && request.resource.data.branchId == resource.data.branchId
-        && (!("status" in resource.data) || resource.data.status != "voided")
+        && currentBusinessDate(resource.data.dateKey)
+        && dayIsOpen(myBranchId(), resource.data.dateKey)
+        && (!("status" in resource.data) || !(resource.data.status in ["voided", "cancelled"]))
         && !("voidedAt" in resource.data)
         && request.resource.data.status == "voided"
         && request.resource.data.voidedByUid == request.auth.uid
-        && request.resource.data.voidReason is string
-        && request.resource.data.voidReason.size() > 0
-        && request.resource.data.voidedByBarberId is string
-        && request.resource.data.voidedByBarberName is string
-        && exists(/databases/$(database)/documents/barber_presence/$(request.resource.data.voidedByBarberId))
-        && get(/databases/$(database)/documents/barber_presence/$(request.resource.data.voidedByBarberId)).data.active == true
-        && get(/databases/$(database)/documents/barber_presence/$(request.resource.data.voidedByBarberId)).data.branchId == myBranchId()
+        && textLength(request.resource.data.voidReason, 1, 200)
+        && textLength(request.resource.data.voidedByEmail, 0, 320)
+        && validId(request.resource.data.voidedByBarberId)
+        && textLength(request.resource.data.voidedByBarberName, 1, 256)
+        && activeBarberAtBranch(request.resource.data.voidedByBarberId, myBranchId(), resource.data.dateKey,
+          request.resource.data.voidedByBarberName)
         && request.resource.data.voidedAt == request.time
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           "status",
@@ -263,6 +460,8 @@ service cloud.firestore {
       allow create: if (
           isBranch()
           && request.resource.data.branchId == myBranchId()
+          && validPosExpense(request.resource.data, expenseId)
+          && dayIsOpen(myBranchId(), request.resource.data.dateKey)
         ) || isAdmin();
 
       allow update, delete: if isAdmin();
@@ -279,13 +478,9 @@ service cloud.firestore {
       allow create: if (
           isBranch()
           && request.resource.data.branchId == myBranchId()
-          && request.resource.data.type == "tip"
-          && request.resource.data.source == "pos"
-          && request.resource.data.status == "active"
-          && request.resource.data.amount is number
-          && request.resource.data.amount > 0
-          && request.resource.data.barberId is string
-          && request.resource.data.barberId.size() > 0
+          && validPosTip(request.resource.data, advanceId)
+          && activeBarberAtBranch(request.resource.data.barberId, myBranchId(), request.resource.data.dateKey, request.resource.data.barberName)
+          && dayIsOpen(myBranchId(), request.resource.data.dateKey)
         ) || isAdmin();
 
       allow update, delete: if isAdmin();
