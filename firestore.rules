@@ -108,20 +108,15 @@ service cloud.firestore {
         && presence.barberName == barberName;
     }
 
-    // Compact per-line validation avoids the rules compiler's 1,000-expression ceiling.
-    // A malformed line yields a sentinel outside the possible aggregate range.
+    // Validate each price without nested function calls; Firestore counts all
+    // rule expressions on large receipts. An invalid row returns an impossible sum.
     function checkedServicePrice(items, i) {
-      return items.size() <= i ? 0 : (validSelectedService(items[i]) ? items[i].price : 1000000000000);
-    }
-
-    // Keep the per-line rule deliberately small; catalog price/discount authorization
-    // and full optional-field validation need a trusted server checkout in a later phase.
-    function validSelectedService(row) {
-      // Validate financially relevant amounts and a small bounded snapshot here.
-      // The server-side checkout will validate the entire catalog snapshot later.
-      return row.price is number && row.price >= -100000000 && row.price <= 100000000
+      let row = i < items.size() ? items[i] : null;
+      return row == null ? 0 : (
+        row.price is number && row.price >= -100000000 && row.price <= 100000000
         && row.name is string && row.name.size() <= 256
-        && row.keys().hasOnly(["id", "serviceCode", "name", "type", "price", "basePrice", "detail", "discountAmount", "targetServiceCode", "discountPercent"]);
+        && row.keys().hasOnly(["id", "serviceCode", "name", "type", "price", "basePrice", "detail", "discountAmount", "targetServiceCode", "discountPercent"])
+          ? row.price : 1000000000000);
     }
 
     function serviceSum(items) {
@@ -148,14 +143,13 @@ service cloud.firestore {
     }
 
     function validSale(data, id) {
-      return data.keys().hasAll(["id", "branchId", "branchName", "serviceGroup", "barberId", "barberName", "services",
-          "serviceTotal", "total", "tipAmount", "grandTotal", "paymentMethod", "slipStoragePath", "dateKey", "createdAt", "source", "createdAtServer"])
-        && data.keys().hasOnly(["id", "branchId", "branchName", "serviceGroup", "barberId", "barberName", "services",
+      // Every required field is accessed below; any absent field fails closed.
+      return data.keys().hasOnly(["id", "branchId", "branchName", "serviceGroup", "barberId", "barberName", "services",
           "serviceTotal", "total", "tipAmount", "grandTotal", "paymentMethod", "slipStoragePath", "dateKey", "createdAt", "source", "createdAtServer"])
         && data.id == id && validId(id) && validId(data.branchId) && validId(data.barberId)
         && textLength(data.branchName, 1, 256) && textLength(data.barberName, 1, 256)
         && textLength(data.serviceGroup, 1, 256)
-        && currentBusinessDate(data.dateKey) && validIsoDateTime(data.createdAt)
+        && data.dateKey == todayBangkok() && validIsoDateTime(data.createdAt)
         && data.createdAtServer == request.time && data.source == "pos"
         && money(data.total) && money(data.serviceTotal) && money(data.tipAmount) && money(data.grandTotal)
         && sameMoney(data.total, data.serviceTotal)
