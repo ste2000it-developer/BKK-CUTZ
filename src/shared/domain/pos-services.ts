@@ -1,5 +1,8 @@
 import type { ServiceRecord } from "../firebase/repositories/services";
 
+// Keep in sync with the bounded per-line Firestore validation.
+export const MAX_POS_SERVICES_PER_BILL = 12;
+
 export function getPosRangeBounds(service: ServiceRecord | null) {
   const values = Array.isArray(service?.choices) ? service.choices.map(Number).filter(Number.isFinite) : [];
   return { min: values.length ? Math.min(...values) : 150, max: values.length ? Math.max(...values) : 200 };
