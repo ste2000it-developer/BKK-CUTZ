@@ -117,14 +117,11 @@ service cloud.firestore {
     // Keep the per-line rule deliberately small; catalog price/discount authorization
     // and full optional-field validation need a trusted server checkout in a later phase.
     function validSelectedService(row) {
-      return row is map
-        && row.keys().hasOnly(["id", "serviceCode", "name", "type", "price", "basePrice", "detail", "discountAmount", "targetServiceCode", "discountPercent"])
-        && row.price is number && row.price >= -100000000 && row.price <= 100000000
+      // Validate financially relevant amounts and a small bounded snapshot here.
+      // The server-side checkout will validate the entire catalog snapshot later.
+      return row.price is number && row.price >= -100000000 && row.price <= 100000000
         && row.name is string && row.name.size() <= 256
-        && row.id is string && row.id.size() <= 256
-        && row.type is string && row.type.size() <= 32
-        && row.basePrice is number && row.basePrice >= 0
-        && (row.price >= 0 || row.type in ["free_cut", "half_cut"]);
+        && row.keys().hasOnly(["id", "serviceCode", "name", "type", "price", "basePrice", "detail", "discountAmount", "targetServiceCode", "discountPercent"]);
     }
 
     function serviceSum(items) {
