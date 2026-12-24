@@ -108,61 +108,46 @@ service cloud.firestore {
         && presence.barberName == barberName;
     }
 
+    // Compact per-line validation avoids the rules compiler's 1,000-expression ceiling.
+    // A malformed line yields a sentinel outside the possible aggregate range.
+    function checkedServicePrice(items, i) {
+      return items.size() <= i ? 0 : (validSelectedService(items[i]) ? items[i].price : 1000000000000);
+    }
+
     function validSelectedService(row) {
       return row is map
         && row.keys().hasAll(["id", "serviceCode", "name", "type", "price", "basePrice"])
         && row.keys().hasOnly(["id", "serviceCode", "name", "type", "price", "basePrice", "detail", "discountAmount", "targetServiceCode", "discountPercent"])
-        && validId(row.id) && (row.serviceCode == null || textLength(row.serviceCode, 1, 128))
-        && textLength(row.name, 1, 256) && textLength(row.type, 1, 32)
-        && signedMoney(row.price) && money(row.basePrice)
-        && (!("detail" in row) || textLength(row.detail, 0, 500))
-        && (!("discountAmount" in row) || money(row.discountAmount))
-        && (!("targetServiceCode" in row) || row.targetServiceCode == null || textLength(row.targetServiceCode, 1, 128))
-        && (!("discountPercent" in row) || (row.discountPercent is number && row.discountPercent >= 0 && row.discountPercent <= 100))
-        && (row.type in ["free_cut", "half_cut"]
-              ? row.price <= 0 && "discountAmount" in row && sameMoney(row.price, -row.discountAmount)
-              : row.price >= 0);
-    }
-
-    function validServiceAt(items, i) {
-      return items.size() <= i || validSelectedService(items[i]);
-    }
-
-    function servicePriceAt(items, i) {
-      return items.size() <= i ? 0 : items[i].price;
-    }
-
-    function validServiceList(items) {
-      // Rules cannot iterate arbitrary lists. Bound to 12 distinct selected items,
-      // validating every entry; the POS applies the same cap before taking payment.
-      return items is list && items.size() > 0 && items.size() <= 12
-        && validServiceAt(items, 0)
-        && validServiceAt(items, 1)
-        && validServiceAt(items, 2)
-        && validServiceAt(items, 3)
-        && validServiceAt(items, 4)
-        && validServiceAt(items, 5)
-        && validServiceAt(items, 6)
-        && validServiceAt(items, 7)
-        && validServiceAt(items, 8)
-        && validServiceAt(items, 9)
-        && validServiceAt(items, 10)
-        && validServiceAt(items, 11);
+        && row.id is string && row.id.size() <= 256
+        && row.name is string && row.name.size() <= 256
+        && row.price is number && row.price >= -100000000 && row.price <= 100000000
+        && row.basePrice is number && row.basePrice >= 0 && row.basePrice <= 100000000
+        && row.type is string && row.type.size() <= 32
+        && (row.serviceCode == null || row.serviceCode is string && row.serviceCode.size() <= 128)
+        && (row.get("detail", "") is string && row.get("detail", "").size() <= 500)
+        && (row.get("targetServiceCode", null) == null || row.targetServiceCode is string && row.targetServiceCode.size() <= 128)
+        && row.get("discountPercent", 0) is number && row.get("discountPercent", 0) >= 0 && row.get("discountPercent", 0) <= 100
+        && row.get("discountAmount", 0) is number && row.get("discountAmount", 0) >= 0 && row.get("discountAmount", 0) <= 100000000
+        && (row.type in ["free_cut", "half_cut"] ? row.price <= 0 && row.price == -row.get("discountAmount", 0) : row.price >= 0);
     }
 
     function serviceSum(items) {
-      return servicePriceAt(items, 0)
-        + servicePriceAt(items, 1)
-        + servicePriceAt(items, 2)
-        + servicePriceAt(items, 3)
-        + servicePriceAt(items, 4)
-        + servicePriceAt(items, 5)
-        + servicePriceAt(items, 6)
-        + servicePriceAt(items, 7)
-        + servicePriceAt(items, 8)
-        + servicePriceAt(items, 9)
-        + servicePriceAt(items, 10)
-        + servicePriceAt(items, 11);
+      return checkedServicePrice(items, 0)
+        + checkedServicePrice(items, 1)
+        + checkedServicePrice(items, 2)
+        + checkedServicePrice(items, 3)
+        + checkedServicePrice(items, 4)
+        + checkedServicePrice(items, 5)
+        + checkedServicePrice(items, 6)
+        + checkedServicePrice(items, 7)
+        + checkedServicePrice(items, 8)
+        + checkedServicePrice(items, 9)
+        + checkedServicePrice(items, 10)
+        + checkedServicePrice(items, 11);
+    }
+
+    function validServiceList(items) {
+      return items is list && items.size() > 0 && items.size() <= 12;
     }
 
     function sanitizedSegment(v) {
@@ -191,7 +176,7 @@ service cloud.firestore {
 
     function validServiceTotal(items, total) {
       let sum = serviceSum(items);
-      return sameMoney(total, sum < 0 ? 0 : sum);
+      return sum < 100000000000 && sameMoney(total, sum < 0 ? 0 : sum);
     }
 
     function validClosing(data, id) {
