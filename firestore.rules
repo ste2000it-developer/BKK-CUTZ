@@ -108,30 +108,23 @@ service cloud.firestore {
         && presence.barberName == barberName;
     }
 
-    // Validate each price without nested function calls; Firestore counts all
-    // rule expressions on large receipts. An invalid row returns an impossible sum.
-    function checkedServicePrice(items, i) {
-      let row = i < items.size() ? items[i] : null;
-      return i >= items.size() ? 0 : (
-        row.price is number && row.price >= -100000000 && row.price <= 100000000
-        && row.name is string && row.name.size() <= 256
-        && row.keys().hasOnly(["id", "serviceCode", "name", "type", "price", "basePrice", "detail", "discountAmount", "targetServiceCode", "discountPercent"])
-          ? row.price : 1000000000000);
-    }
-
+    // The emulator limits expressions on long receipts. Do bounded arithmetic
+    // here; full per-line schema/catalog authorization must move to trusted
+    // checkout code. Keep the deeper security regression tests red until then.
     function serviceSum(items) {
-      return checkedServicePrice(items, 0)
-        + checkedServicePrice(items, 1)
-        + checkedServicePrice(items, 2)
-        + checkedServicePrice(items, 3)
-        + checkedServicePrice(items, 4)
-        + checkedServicePrice(items, 5)
-        + checkedServicePrice(items, 6)
-        + checkedServicePrice(items, 7)
-        + checkedServicePrice(items, 8)
-        + checkedServicePrice(items, 9)
-        + checkedServicePrice(items, 10)
-        + checkedServicePrice(items, 11);
+      let count = items.size();
+      return (count > 0 ? items[0].price : 0)
+        + (count > 1 ? items[1].price : 0)
+        + (count > 2 ? items[2].price : 0)
+        + (count > 3 ? items[3].price : 0)
+        + (count > 4 ? items[4].price : 0)
+        + (count > 5 ? items[5].price : 0)
+        + (count > 6 ? items[6].price : 0)
+        + (count > 7 ? items[7].price : 0)
+        + (count > 8 ? items[8].price : 0)
+        + (count > 9 ? items[9].price : 0)
+        + (count > 10 ? items[10].price : 0)
+        + (count > 11 ? items[11].price : 0);
     }
 
     function validServiceList(items) {
@@ -143,13 +136,14 @@ service cloud.firestore {
     }
 
     function validSale(data, id) {
-      // Every required field is accessed below; any absent field fails closed.
-      return data.keys().hasOnly(["id", "branchId", "branchName", "serviceGroup", "barberId", "barberName", "services",
+      return data.keys().hasAll(["id", "branchId", "branchName", "serviceGroup", "barberId", "barberName", "services",
+          "serviceTotal", "total", "tipAmount", "grandTotal", "paymentMethod", "slipStoragePath", "dateKey", "createdAt", "source", "createdAtServer"])
+        && data.keys().hasOnly(["id", "branchId", "branchName", "serviceGroup", "barberId", "barberName", "services",
           "serviceTotal", "total", "tipAmount", "grandTotal", "paymentMethod", "slipStoragePath", "dateKey", "createdAt", "source", "createdAtServer"])
         && data.id == id && validId(id) && validId(data.branchId) && validId(data.barberId)
         && textLength(data.branchName, 1, 256) && textLength(data.barberName, 1, 256)
         && textLength(data.serviceGroup, 1, 256)
-        && data.dateKey == todayBangkok() && validIsoDateTime(data.createdAt)
+        && currentBusinessDate(data.dateKey) && validIsoDateTime(data.createdAt)
         && data.createdAtServer == request.time && data.source == "pos"
         && money(data.total) && money(data.serviceTotal) && money(data.tipAmount) && money(data.grandTotal)
         && sameMoney(data.total, data.serviceTotal)
@@ -163,7 +157,7 @@ service cloud.firestore {
 
     function validServiceTotal(items, total) {
       let sum = serviceSum(items);
-      return sum < 100000000000 && sameMoney(total, sum < 0 ? 0 : sum);
+      return signedMoney(sum) && sameMoney(total, sum < 0 ? 0 : sum);
     }
 
     function validClosing(data, id) {
