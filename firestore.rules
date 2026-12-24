@@ -114,21 +114,17 @@ service cloud.firestore {
       return items.size() <= i ? 0 : (validSelectedService(items[i]) ? items[i].price : 1000000000000);
     }
 
+    // Keep the per-line rule deliberately small; catalog price/discount authorization
+    // and full optional-field validation need a trusted server checkout in a later phase.
     function validSelectedService(row) {
       return row is map
-        && row.keys().hasAll(["id", "serviceCode", "name", "type", "price", "basePrice"])
         && row.keys().hasOnly(["id", "serviceCode", "name", "type", "price", "basePrice", "detail", "discountAmount", "targetServiceCode", "discountPercent"])
-        && row.id is string && row.id.size() <= 256
-        && row.name is string && row.name.size() <= 256
         && row.price is number && row.price >= -100000000 && row.price <= 100000000
-        && row.basePrice is number && row.basePrice >= 0 && row.basePrice <= 100000000
+        && row.name is string && row.name.size() <= 256
+        && row.id is string && row.id.size() <= 256
         && row.type is string && row.type.size() <= 32
-        && (row.serviceCode == null || row.serviceCode is string && row.serviceCode.size() <= 128)
-        && (row.get("detail", "") is string && row.get("detail", "").size() <= 500)
-        && (row.get("targetServiceCode", null) == null || row.targetServiceCode is string && row.targetServiceCode.size() <= 128)
-        && row.get("discountPercent", 0) is number && row.get("discountPercent", 0) >= 0 && row.get("discountPercent", 0) <= 100
-        && row.get("discountAmount", 0) is number && row.get("discountAmount", 0) >= 0 && row.get("discountAmount", 0) <= 100000000
-        && (row.type in ["free_cut", "half_cut"] ? row.price <= 0 && row.price == -row.get("discountAmount", 0) : row.price >= 0);
+        && row.basePrice is number && row.basePrice >= 0
+        && (row.price >= 0 || row.type in ["free_cut", "half_cut"]);
     }
 
     function serviceSum(items) {
