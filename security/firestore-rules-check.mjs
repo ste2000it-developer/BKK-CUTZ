@@ -125,9 +125,20 @@ test("negative sale is rejected at the database boundary", async () => {
   const value = { ...sale("one", "invalid"), serviceTotal: -100, total: -100, grandTotal: -100 };
   await assertFails(setDoc(doc(as("branch-one"), "transactions", "invalid"), value));
 });
-test("disabled branch cannot create transactions", async () => {
+test("disabled branch cannot create transactions even with valid presence and sale fields", async () => {
+  await env.withSecurityRulesDisabled(async (context) => {
+    await updateDoc(doc(context.firestore(), "barber_presence", "fixture-barber"), {
+      branchId: "closed", branchName: "Closed",
+    });
+  });
   await assertFails(setDoc(doc(as("disabled-location-user"), "transactions", "disabled-sale"),
     sale("closed", "disabled-sale")));
+});
+test("branch account immediately loses financial access when its branch is disabled", async () => {
+  await env.withSecurityRulesDisabled(async (context) => {
+    await updateDoc(doc(context.firestore(), "branches", "one"), { active: false });
+  });
+  await assertFails(getDoc(doc(as("branch-one"), "transactions", "sale-one")));
 });
 test("anonymous RFID write is rejected after authenticated device migration", async () => {
   await assertFails(setDoc(doc(guest(), "reader_scans", "fixture-device"),
