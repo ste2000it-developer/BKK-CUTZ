@@ -40,5 +40,6 @@ jobs:
       - run: npm ci
       # Test-only installation; do not change the application dependency lockfile.
       - run: npm install --no-save --package-lock=false @firebase/rules-unit-testing@5
-      - name: Run Firestore Security Rules against a demo project only
-        run: npx --yes firebase-tools@14 emulators:exec --only firestore --project demo-bkk-cutz-security "node --test security/firestore-rules-check.mjs"
+      - run: npm ci --prefix functions --no-audit --no-fund
+      - name: Run Security Rules and server transactions against a demo project only
+        run: npx --yes firebase-tools@14 emulators:exec --only firestore --project demo-bkk-cutz-security "node --test --test-concurrency=1 security/firestore-rules-check.mjs functions/pos-sale.integration.cjs"

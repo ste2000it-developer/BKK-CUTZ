@@ -4,6 +4,7 @@ const { getFirestore, FieldValue } = require("firebase-admin/firestore");
 const { getMessaging } = require("firebase-admin/messaging");
 const { getStorage } = require("firebase-admin/storage");
 const { recordPosSale, validateSlipMetadata, SaleError } = require("./pos-sale");
+const { createSaleStore } = require("./pos-sale-firestore");
 
 initializeApp();
 const db = getFirestore();
@@ -163,15 +164,7 @@ exports.recordPosSale = onCall({ region: "asia-southeast1" }, async (request) =>
       uid: request.auth?.uid,
       data: request.data,
       serverTimestamp: () => FieldValue.serverTimestamp(),
-      db: {
-        run: (fn) => db.runTransaction((transaction) => fn({
-          get: async (collection, id) => {
-            const snapshot = await transaction.get(db.collection(collection).doc(id));
-            return snapshot.exists ? snapshot.data() : null;
-          },
-          create: (collection, id, data) => transaction.create(db.collection(collection).doc(id), data),
-        })),
-      },
+      db: createSaleStore(db),
       verifySlip: async (sale) => {
         let metadata;
         try {
