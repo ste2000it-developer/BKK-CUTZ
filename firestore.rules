@@ -112,7 +112,7 @@ service cloud.firestore {
     // rule expressions on large receipts. An invalid row returns an impossible sum.
     function checkedServicePrice(items, i) {
       let row = i < items.size() ? items[i] : null;
-      return row == null ? 0 : (
+      return i >= items.size() ? 0 : (
         row.price is number && row.price >= -100000000 && row.price <= 100000000
         && row.name is string && row.name.size() <= 256
         && row.keys().hasOnly(["id", "serviceCode", "name", "type", "price", "basePrice", "detail", "discountAmount", "targetServiceCode", "discountPercent"])
