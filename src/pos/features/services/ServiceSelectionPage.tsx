@@ -6,6 +6,7 @@ import {
   getHaircutDiscountAmount,
   getPosServiceDisplayName,
   makeSelectedService,
+  MAX_POS_SERVICES_PER_BILL,
   type SelectedService,
 } from "../../../shared/domain/pos-services";
 
@@ -138,6 +139,10 @@ export function ServiceSelectionPage({ services, barber, onBack, onCheckout }: {
 
   function checkout() {
     if (!barber || selected.size === 0) return;
+    if (selected.size > MAX_POS_SERVICES_PER_BILL) {
+      setError(`เลือกบริการได้ไม่เกิน ${MAX_POS_SERVICES_PER_BILL} รายการต่อบิล`);
+      return;
+    }
     onCheckout(selectedRows);
   }
 
