@@ -3,7 +3,7 @@ import { after, before, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { assertFails, assertSucceeds, initializeTestEnvironment } from "@firebase/rules-unit-testing";
-import { collection, doc, getDoc, getDocs, query, setDoc, updateDoc, where, serverTimestamp, deleteDoc } from "firebase/firestore";
+import { collection, doc, getDoc, getDocs, query, setDoc, updateDoc, where, serverTimestamp, deleteDoc, writeBatch } from "firebase/firestore";
 
 const projectId = "demo-bkk-cutz-security";
 let env;
@@ -20,6 +20,29 @@ const sale = (branchId, id = "sale") => ({
   serviceTotal: 100, total: 100, tipAmount: 0, grandTotal: 100,
   paymentMethod: "cash", slipStoragePath: null, source: "pos",
 });
+
+const closing = (branchId = "one", overrides = {}) => ({
+  id: branchId + "_" + businessDate, branchId, branchName: branchId === "one" ? "One" : "Two",
+  dateKey: businessDate, businessDate, cashSales: 100, shopExpenses: 0, cashTipWithdrawals: 0,
+  expectedCash: 100, actualCash: 100, difference: 0, cashClosingVersion: 1,
+  closedByBarberId: "fixture-barber", closedByBarberName: "Fixture",
+  closedAt: serverTimestamp(), closedBarberCount: 1, ...overrides,
+});
+const expense = (id = "expense") => ({
+  id, branchId: "one", branchName: "One", barberId: "fixture-barber", barberName: "Fixture",
+  dateKey: businessDate, createdAt: new Date().toISOString(), amount: 20, reason: "Shop supplies", note: "", source: "pos",
+});
+const tip = (id = "tip") => ({ ...expense(id), type: "tip", status: "active", createdByUid: "", createdByEmail: "" });
+const voidFields = () => ({
+  status: "voided", voidReason: "Mistaken order", voidedAt: serverTimestamp(), voidedByUid: "branch-one",
+  voidedByEmail: "", voidedByBarberId: "fixture-barber", voidedByBarberName: "Fixture",
+});
+async function closeFixtureDay() {
+  await env.withSecurityRulesDisabled(async (context) => {
+    const row = closing();
+    await setDoc(doc(context.firestore(), "daily_closings", row.id), row);
+  });
+}
 
 before(async () => {
   assert.ok(process.env.FIRESTORE_EMULATOR_HOST, "Start a local Firestore emulator before testing");
@@ -112,4 +135,106 @@ test("anonymous RFID write is rejected after authenticated device migration", as
 });
 test("POS clients cannot read private PIN-containing barcode profiles", async () => {
   await assertFails(getDoc(doc(as("branch-one"), "barbers", "fixture-barber")));
+});
+
+test("valid sale rejects discrepancies between totals and service lines", async () => {
+  for (const patch of [{ grandTotal: 99 }, { serviceTotal: 99, total: 99, grandTotal: 99 }, { total: 99 }]) {
+    const id = "inconsistent-" + Object.keys(patch).join("-");
+    await assertFails(setDoc(doc(as("branch-one"), "transactions", id), { ...sale("one", id), ...patch }));
+  }
+});
+test("valid sale rejects malformed and extraneous nested service fields", async () => {
+  const data = sale("one", "bad-service");
+  const line = data.services[0];
+  for (const row of [{ ...line, price: "100" }, { ...line, unexpected: true }, { ...line, name: "x".repeat(257) }]) {
+    await assertFails(setDoc(doc(as("branch-one"), "transactions", data.id), { ...data, services: [row] }));
+  }
+});
+test("free haircut and discount lines remain valid", async () => {
+  const data = sale("one", "discount");
+  data.services.push({ id: "free", serviceCode: "free_cut", name: "Free haircut",
+    type: "free_cut", price: -100, basePrice: 0, discountAmount: 100, targetServiceCode: "haircut", discountPercent: 0 });
+  Object.assign(data, { serviceTotal: 0, total: 0, grandTotal: 0 });
+  await assertSucceeds(setDoc(doc(as("branch-one"), "transactions", data.id), data));
+});
+test("scan payment requires its own slip path and permits a tip", async () => {
+  const data = { ...sale("one", "scan-sale"), paymentMethod: "scan", tipAmount: 20, grandTotal: 120,
+    slipStoragePath: "payment_slips/one/" + businessDate + "/scan-sale.jpg" };
+  await assertSucceeds(setDoc(doc(as("branch-one"), "transactions", data.id), data));
+  await assertFails(setDoc(doc(as("branch-one"), "transactions", "bad-scan"), {
+    ...data, id: "bad-scan", slipStoragePath: "payment_slips/two/" + businessDate + "/bad-scan.jpg",
+  }));
+});
+test("12 selected services remain valid; 13 are rejected", async () => {
+  const data = sale("one", "many-services");
+  const line = data.services[0];
+  data.services = Array.from({ length: 12 }, (_, i) => ({ ...line, id: "service-" + i, detail: "Optional", serviceCode: "custom" }));
+  Object.assign(data, { serviceTotal: 1200, total: 1200, grandTotal: 1200 });
+  await assertSucceeds(setDoc(doc(as("branch-one"), "transactions", data.id), data));
+  await assertFails(setDoc(doc(as("branch-one"), "transactions", "too-many"), {
+    ...data, id: "too-many", services: [...data.services, line], serviceTotal: 1300, total: 1300, grandTotal: 1300,
+  }));
+});
+test("new sales cannot use a forged date, branch, or inactive barber", async () => {
+  for (const [id, patch] of [
+    ["fake-date", { dateKey: "2025-01-01" }], ["wrong-branch", { branchId: "two" }],
+    ["unknown-barber", { barberId: "unknown" }],
+  ]) {
+    await assertFails(setDoc(doc(as("branch-one"), "transactions", id), { ...sale("one", id), ...patch }));
+  }
+});
+test("valid cash closing and notification and checkout commit together", async () => {
+  const db = as("branch-one");
+  const row = closing();
+  const batch = writeBatch(db);
+  batch.set(doc(db, "daily_closings", row.id), row);
+  batch.set(doc(db, "admin_notifications", "store-closed_" + row.id), {
+    id: "store-closed_" + row.id, type: "store_closed", closingId: row.id,
+    barberId: row.closedByBarberId, barberName: row.closedByBarberName,
+    branchId: row.branchId, branchName: row.branchName,
+    eventAt: serverTimestamp(), createdAt: serverTimestamp(), read: false, message: "Fixture ปิดร้านแล้ว",
+  });
+  batch.set(doc(db, "barber_presence", "fixture-barber"), {
+    active: false, checkOutAt: serverTimestamp(), updatedAt: serverTimestamp(), checkOutReason: "store_closed",
+  }, { merge: true });
+  batch.set(doc(db, "barber_attendance", businessDate + "_one_fixture-barber"), {
+    barberId: "fixture-barber", barberName: "Fixture", branchId: "one", branchName: "One",
+    dateKey: businessDate, attended: true, active: false, checkOutAt: serverTimestamp(),
+    updatedAt: serverTimestamp(), checkOutReason: "store_closed",
+  }, { merge: true });
+  await assertSucceeds(batch.commit());
+});
+test("invalid closing totals and mismatched document IDs are rejected", async () => {
+  const db = as("branch-one");
+  const row = closing();
+  await assertFails(setDoc(doc(db, "daily_closings", row.id), { ...row, actualCash: 0, difference: 0 }));
+  await assertFails(setDoc(doc(db, "daily_closings", "wrong-id"), row));
+  await assertFails(setDoc(doc(db, "daily_closings", row.id), { ...row, branchId: "two" }));
+});
+test("admin cannot silently rewrite or delete a completed closing", async () => {
+  await closeFixtureDay();
+  const ref = doc(as("admin"), "daily_closings", "one_" + businessDate);
+  await assertFails(updateDoc(ref, { actualCash: 0 }));
+  await assertFails(deleteDoc(ref));
+});
+test("valid POS expense and tip withdrawal work before close", async () => {
+  const db = as("branch-one");
+  await assertSucceeds(setDoc(doc(db, "shop_expenses", "expense"), expense()));
+  await assertSucceeds(setDoc(doc(db, "barber_advances", "tip"), tip()));
+});
+test("POS expense cannot use an invalid amount", async () => {
+  await assertFails(setDoc(doc(as("branch-one"), "shop_expenses", "expense"), { ...expense(), amount: -1 }));
+});
+test("valid void works before close without altering the sale", async () => {
+  const db = as("branch-one");
+  await assertSucceeds(updateDoc(doc(db, "transactions", "sale-one"), voidFields()));
+  await assertFails(updateDoc(doc(db, "transactions", "sale-one"), voidFields()));
+});
+test("after close no new sale, void, expense or tip can change the POS totals", async () => {
+  await closeFixtureDay();
+  const db = as("branch-one");
+  await assertFails(setDoc(doc(db, "transactions", "new-sale"), sale("one", "new-sale")));
+  await assertFails(updateDoc(doc(db, "transactions", "sale-one"), voidFields()));
+  await assertFails(setDoc(doc(db, "shop_expenses", "expense"), expense()));
+  await assertFails(setDoc(doc(db, "barber_advances", "tip"), tip()));
 });
