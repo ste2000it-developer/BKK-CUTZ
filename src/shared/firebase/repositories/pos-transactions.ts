@@ -1,10 +1,13 @@
-import { collection, doc, getDocs, query, serverTimestamp, setDoc, updateDoc, where } from "firebase/firestore";
-import { auth, db } from "../client";
+import { collection, doc, getDocs, query, serverTimestamp, updateDoc, where } from "firebase/firestore";
+import { getFunctions, httpsCallable } from "firebase/functions";
+import { app, auth, db } from "../client";
 import type { PosTransaction } from "../../domain/pos-payment";
 import type { TransactionHistoryRecord } from "./transactions";
 
 export async function savePosTransaction(transaction: PosTransaction): Promise<void> {
-  await setDoc(doc(db, "transactions", transaction.id), { ...transaction, createdAtServer: serverTimestamp() });
+  const recordSale = httpsCallable<PosTransaction, { id: string; alreadySaved: boolean }>(getFunctions(app, "asia-southeast1"), "recordPosSale");
+  const result = await recordSale(transaction);
+  if (result.data.id !== transaction.id) throw new Error("ไม่สามารถยืนยันเลขบิลที่บันทึกได้ กรุณาลองใหม่ด้วยบิลเดิม");
 }
 
 

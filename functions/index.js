@@ -2,6 +2,8 @@ const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { initializeApp } = require("firebase-admin/app");
 const { getFirestore, FieldValue } = require("firebase-admin/firestore");
 const { getMessaging } = require("firebase-admin/messaging");
+const { getStorage } = require("firebase-admin/storage");
+const { recordPosSale, validateSlipMetadata, SaleError } = require("./pos-sale");
 
 initializeApp();
 const db = getFirestore();
@@ -151,4 +153,41 @@ exports.pushAdminAttendance = onCall({ region: "asia-southeast1" }, async (reque
   }, { merge: true });
 
   return { alreadySent: false, successCount, failureCount };
+});
+
+
+// Only this callable can create sales after the matching rules are deployed.
+exports.recordPosSale = onCall({ region: "asia-southeast1" }, async (request) => {
+  try {
+    return await recordPosSale({
+      uid: request.auth?.uid,
+      data: request.data,
+      serverTimestamp: () => FieldValue.serverTimestamp(),
+      db: {
+        run: (fn) => db.runTransaction((transaction) => fn({
+          get: async (collection, id) => {
+            const snapshot = await transaction.get(db.collection(collection).doc(id));
+            return snapshot.exists ? snapshot.data() : null;
+          },
+          create: (collection, id, data) => transaction.create(db.collection(collection).doc(id), data),
+        })),
+      },
+      verifySlip: async (sale) => {
+        let metadata;
+        try {
+          [metadata] = await getStorage().bucket().file(sale.slipStoragePath).getMetadata();
+        } catch (error) {
+          if (String(error?.code) === "404") {
+            throw new SaleError("failed-precondition", "ไม่พบไฟล์สลิป กรุณาตรวจสอบการอัปโหลด");
+          }
+          throw error;
+        }
+        validateSlipMetadata(sale, metadata);
+      },
+    });
+  } catch (error) {
+    if (error instanceof SaleError) throw new HttpsError(error.code, error.message);
+    console.error("recordPosSale failed", error);
+    throw new HttpsError("internal", "ไม่สามารถบันทึกการขายได้ กรุณาลองใหม่ด้วยบิลเดิม");
+  }
 });

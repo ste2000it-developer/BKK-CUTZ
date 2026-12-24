@@ -108,58 +108,6 @@ service cloud.firestore {
         && presence.barberName == barberName;
     }
 
-    // The emulator limits expressions on long receipts. Do bounded arithmetic
-    // here; full per-line schema/catalog authorization must move to trusted
-    // checkout code. Keep the deeper security regression tests red until then.
-    function serviceSum(items) {
-      let count = items.size();
-      return (count > 0 ? items[0].price : 0)
-        + (count > 1 ? items[1].price : 0)
-        + (count > 2 ? items[2].price : 0)
-        + (count > 3 ? items[3].price : 0)
-        + (count > 4 ? items[4].price : 0)
-        + (count > 5 ? items[5].price : 0)
-        + (count > 6 ? items[6].price : 0)
-        + (count > 7 ? items[7].price : 0)
-        + (count > 8 ? items[8].price : 0)
-        + (count > 9 ? items[9].price : 0)
-        + (count > 10 ? items[10].price : 0)
-        + (count > 11 ? items[11].price : 0);
-    }
-
-    function validServiceList(items) {
-      return items is list && items.size() > 0 && items.size() <= 12;
-    }
-
-    function sanitizedSegment(v) {
-      return v.trim().replace('[^a-zA-Z0-9_-]', '_');
-    }
-
-    function validSale(data, id) {
-      return data.keys().hasAll(["id", "branchId", "branchName", "serviceGroup", "barberId", "barberName", "services",
-          "serviceTotal", "total", "tipAmount", "grandTotal", "paymentMethod", "slipStoragePath", "dateKey", "createdAt", "source", "createdAtServer"])
-        && data.keys().hasOnly(["id", "branchId", "branchName", "serviceGroup", "barberId", "barberName", "services",
-          "serviceTotal", "total", "tipAmount", "grandTotal", "paymentMethod", "slipStoragePath", "dateKey", "createdAt", "source", "createdAtServer"])
-        && data.id == id && validId(id) && validId(data.branchId) && validId(data.barberId)
-        && textLength(data.branchName, 1, 256) && textLength(data.barberName, 1, 256)
-        && textLength(data.serviceGroup, 1, 256)
-        && currentBusinessDate(data.dateKey) && validIsoDateTime(data.createdAt)
-        && data.createdAtServer == request.time && data.source == "pos"
-        && money(data.total) && money(data.serviceTotal) && money(data.tipAmount) && money(data.grandTotal)
-        && sameMoney(data.total, data.serviceTotal)
-        && sameMoney(data.grandTotal, data.serviceTotal + data.tipAmount)
-        && validServiceList(data.services)
-        && validServiceTotal(data.services, data.serviceTotal)
-        && ((data.paymentMethod == "cash" && data.tipAmount == 0 && data.slipStoragePath == null)
-          || (data.paymentMethod == "scan"
-            && data.slipStoragePath == "payment_slips/" + sanitizedSegment(data.branchId) + "/" + data.dateKey + "/" + sanitizedSegment(id) + ".jpg"));
-    }
-
-    function validServiceTotal(items, total) {
-      let sum = serviceSum(items);
-      return signedMoney(sum) && sameMoney(total, sum < 0 ? 0 : sum);
-    }
-
     function validClosing(data, id) {
       return data.keys().hasAll(["id", "branchId", "branchName", "businessDate", "dateKey", "cashSales", "shopExpenses",
           "cashTipWithdrawals", "expectedCash", "actualCash", "difference", "cashClosingVersion", "closedByBarberId", "closedByBarberName", "closedAt", "closedBarberCount"])
@@ -364,12 +312,8 @@ service cloud.firestore {
     }
 
     match /transactions/{transactionId} {
-      allow create: if isBranch()
-        && request.resource.data.branchId == myBranchId()
-        && validSale(request.resource.data, transactionId)
-        && get(/databases/$(database)/documents/branches/$(myBranchId())).data.serviceGroup == request.resource.data.serviceGroup
-        && activeBarberAtBranch(request.resource.data.barberId, myBranchId(), request.resource.data.dateKey, request.resource.data.barberName)
-        && dayIsOpen(myBranchId(), request.resource.data.dateKey);
+      // Sale creation is reserved for the trusted recordPosSale callable (Admin SDK).
+      allow create: if false;
 
       allow read: if isAdmin()
         || (

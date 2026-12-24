@@ -28,9 +28,9 @@ describe("payment contract", () => {
     const after = new Date("2026-10-08T17:00:00Z");
     expect(makeTransaction(branch, checkout, "cash", 0, "before", before).dateKey).toBe("2026-10-08");
     expect(makeTransaction(branch, checkout, "cash", 0, "after", after).dateKey).toBe("2026-10-09");
-    const items = Array.from({ length: 13 }, (_, i) => ({ ...checkout.services[0], id: "service-" + i }));
+    const items = Array.from({ length: 51 }, (_, i) => ({ ...checkout.services[0], id: "service-" + i }));
     expect(() => makeTransaction(branch, { ...checkout, services: items }, "cash", 0, "too-many", after))
-      .toThrow("ไม่เกิน 12 รายการ");
+      .toThrow("ไม่เกิน 50 รายการ");
   });
   it("cash never uploads or includes tip", async () => {
     const f = fixture(); const result = await f.attempt("cash", 90, f.file, () => true);

@@ -91,8 +91,10 @@ test("branch can query its own daily sales", async () => {
     where("branchId", "==", "one"), where("dateKey", "==", businessDate))));
   assert.equal(rows.size, 1);
 });
-test("branch can create a well-formed sale for its own branch", async () => {
-  await assertSucceeds(setDoc(doc(as("branch-one"), "transactions", "new-sale"), sale("one", "new-sale")));
+test("even well-formed sales cannot bypass the trusted checkout callable", async () => {
+  for (const db of [as("branch-one"), as("admin"), guest()]) {
+    await assertFails(setDoc(doc(db, "transactions", "new-sale"), sale("one", "new-sale")));
+  }
 });
 test("admin can read sales in all branches", async () => {
   const rows = await assertSucceeds(getDocs(collection(as("admin"), "transactions")));
@@ -161,30 +163,24 @@ test("valid sale rejects malformed and extraneous nested service fields", async 
     await assertFails(setDoc(doc(as("branch-one"), "transactions", data.id), { ...data, services: [row] }));
   }
 });
-test("free haircut and discount lines remain valid", async () => {
-  const data = sale("one", "discount");
-  data.services.push({ id: "free", serviceCode: "free_cut", name: "Free haircut",
+// Positive checkout cases are now tested in functions/pos-sale.test.cjs. Direct writes must fail
+// even for valid discounts, scan receipts and long receipts.
+test("discount and scan receipts cannot bypass the trusted checkout callable", async () => {
+  const db = as("branch-one");
+  const discount = sale("one", "discount");
+  discount.services.push({ id: "free", serviceCode: "free_cut", name: "Free haircut",
     type: "free_cut", price: -100, basePrice: 0, discountAmount: 100, targetServiceCode: "haircut", discountPercent: 0 });
-  Object.assign(data, { serviceTotal: 0, total: 0, grandTotal: 0 });
-  await assertSucceeds(setDoc(doc(as("branch-one"), "transactions", data.id), data));
-});
-test("scan payment requires its own slip path and permits a tip", async () => {
-  const data = { ...sale("one", "scan-sale"), paymentMethod: "scan", tipAmount: 20, grandTotal: 120,
+  Object.assign(discount, { serviceTotal: 0, total: 0, grandTotal: 0 });
+  await assertFails(setDoc(doc(db, "transactions", discount.id), discount));
+  const scan = { ...sale("one", "scan-sale"), paymentMethod: "scan", tipAmount: 20, grandTotal: 120,
     slipStoragePath: "payment_slips/one/" + businessDate + "/scan-sale.jpg" };
-  await assertSucceeds(setDoc(doc(as("branch-one"), "transactions", data.id), data));
-  await assertFails(setDoc(doc(as("branch-one"), "transactions", "bad-scan"), {
-    ...data, id: "bad-scan", slipStoragePath: "payment_slips/two/" + businessDate + "/bad-scan.jpg",
-  }));
+  await assertFails(setDoc(doc(db, "transactions", scan.id), scan));
 });
-test("12 selected services remain valid; 13 are rejected", async () => {
+test("long receipts cannot bypass the trusted checkout callable", async () => {
   const data = sale("one", "many-services");
-  const line = data.services[0];
-  data.services = Array.from({ length: 12 }, (_, i) => ({ ...line, id: "service-" + i, detail: "Optional", serviceCode: "custom" }));
-  Object.assign(data, { serviceTotal: 1200, total: 1200, grandTotal: 1200 });
-  await assertSucceeds(setDoc(doc(as("branch-one"), "transactions", data.id), data));
-  await assertFails(setDoc(doc(as("branch-one"), "transactions", "too-many"), {
-    ...data, id: "too-many", services: [...data.services, line], serviceTotal: 1300, total: 1300, grandTotal: 1300,
-  }));
+  data.services = Array.from({ length: 50 }, (_, i) => ({ ...data.services[0], id: "service-" + i }));
+  Object.assign(data, { serviceTotal: 5000, total: 5000, grandTotal: 5000 });
+  await assertFails(setDoc(doc(as("branch-one"), "transactions", data.id), data));
 });
 test("new sales cannot use a forged date, branch, or inactive barber", async () => {
   for (const [id, patch] of [
