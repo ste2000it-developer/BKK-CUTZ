@@ -50,3 +50,11 @@ it("uses stored paid total, including grand-total-only legacy bills, and never h
   source.transactions.push({id:"bad",branchId:"a",dateKey:day,total:NaN});
   expect(()=>buildBranchNetwork(source,day)).toThrow();
 });
+
+it("keeps closed branches closed despite stale presence, without hiding historical attendance", () => {
+  const source = data();
+  source.presence = [{ id: "one", barberId: "one", branchId: "b", dateKey: day, active: true, attended: true }];
+  source.closings = [{ id: "close", branchId: "b", dateKey: day }];
+  expect(buildBranchNetwork(source, day).find(b => b.id === "b")).toMatchObject({status:"closed",barbers:[]});
+  expect(buildBranchNetwork(source, day, true).find(b => b.id === "b")).toMatchObject({status:"closed",barbers:source.presence});
+});

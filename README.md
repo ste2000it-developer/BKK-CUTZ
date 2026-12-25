@@ -62,3 +62,6 @@ Keep the Firestore reader contract documented in `README.txt` unchanged during t
 ## Backup and recovery (experimental)
 
 Follow [the recovery runbook](ops/disaster-recovery.md). The automated test exports and imports only the fixed local demo project with synthetic data. Production cloud backup schedules and recovery cutover require explicit owner review and authorization; do not deploy `firebase.recovery.json` or the demo Storage rules.
+
+
+Phase 9 integrated workflow rehearsal: [Acceptance check](ops/acceptance-check.md).

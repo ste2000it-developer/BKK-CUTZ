@@ -31,7 +31,11 @@ export function buildBranchNetwork(data: NetworkData, dateKey: string, historica
   for (const node of nodes.values()) {
     node.sales /= 100; node.tips /= 100;
     if (historical) node.status = node.closing ? "closed" : node.barbers.length || node.bills ? "recorded" : "unknown";
-    else if (node.status !== "disabled") node.status = node.barbers.length ? "working" : node.closing ? "closed" : "idle";
+    else {
+      // A completed closing is authoritative even if a stale presence snapshot arrives later.
+      if (node.closing) node.barbers = [];
+      if (node.status !== "disabled") node.status = node.closing ? "closed" : node.barbers.length ? "working" : "idle";
+    }
     node.barbers.sort((a, b) => (a.barberName || a.barberId).localeCompare(b.barberName || b.barberId, "th"));
   }
   return [...nodes.values()].sort((a, b) => a.id.localeCompare(b.id, "th", { numeric: true }));

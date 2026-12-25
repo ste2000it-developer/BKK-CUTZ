@@ -310,3 +310,20 @@ test("reconciliation requests, decisions and effective heads are admin-readable 
     }
   }
 });
+
+test("a closed day cannot be reactivated by branch attendance or presence writes", async () => {
+  const row={barberId:"fixture-barber",branchId:"one",dateKey:businessDate,active:false,attended:true};
+  const attendanceId=businessDate+"_one_fixture-barber";
+  await env.withSecurityRulesDisabled(async context=>{
+    const db=context.firestore();
+    await setDoc(doc(db,"barber_attendance",attendanceId),row);
+    await setDoc(doc(db,"barber_presence","fixture-barber"),row);
+  });
+  await closeFixtureDay();
+  for(const db of [as("branch-one"),as("admin")]){
+    await assertFails(updateDoc(doc(db,"barber_attendance",attendanceId),{active:true}));
+    await assertFails(setDoc(doc(db,"barber_attendance",businessDate+"_one_other"),{...row,barberId:"other",active:true}));
+  }
+  await assertFails(updateDoc(doc(as("branch-one"),"barber_presence","fixture-barber"),{active:true}));
+  await assertFails(setDoc(doc(as("branch-one"),"barber_presence","other"),{...row,barberId:"other",active:true}));
+});

@@ -146,11 +146,13 @@ service cloud.firestore {
           && resource.data.branchId == myBranchId()
         );
 
-      allow create: if isBranch()
-        && request.resource.data.branchId == myBranchId();
-
-      allow update: if isBranch()
-        && request.resource.data.branchId == myBranchId();
+      function validBranchPresence(row) {
+        return validId(row.barberId) && row.barberId == barberId
+          && validId(row.branchId) && row.branchId == myBranchId()
+          && currentBusinessDate(row.dateKey)
+          && dayIsOpen(row.branchId, row.dateKey);
+      }
+      allow create, update: if isBranch() && validBranchPresence(request.resource.data);
 
       allow create, update, delete: if isAdmin();
     }
@@ -170,6 +172,7 @@ service cloud.firestore {
       function validCurrentAttendance(row) {
         return validId(row.barberId) && validId(row.branchId)
           && currentBusinessDate(row.dateKey)
+          && dayIsOpen(row.branchId, row.dateKey)
           && attendanceId == row.dateKey + "_" + row.branchId + "_" + row.barberId;
       }
       allow create: if validCurrentAttendance(request.resource.data)
