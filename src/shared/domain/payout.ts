@@ -636,7 +636,7 @@ export function usePaidPayoutSnapshots(
   return [...result.values()].sort((a, b) => a.barberName.localeCompare(b.barberName, "th"));
 }
 
-export type PayoutHistorySource = { barberId?: string; payoutCycleId?: string; payoutDate?: string; status?: string; totalAmount?: number; advanceCarryoverAmount?: number };
+export type PayoutHistorySource = { id?: string; barberId?: string; payoutCycleId?: string; payoutDate?: string; status?: string; totalAmount?: number; advanceCarryoverAmount?: number };
 
 export function getPreviousPayoutCarryovers(
   payouts: readonly PayoutHistorySource[],

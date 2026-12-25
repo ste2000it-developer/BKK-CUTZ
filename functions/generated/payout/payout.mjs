@@ -637,7 +637,7 @@ export function usePaidPayoutSnapshots(
   return [...result.values()].sort((a, b) => a.barberName.localeCompare(b.barberName, "th"));
 }
 
-                                                                                                                                                                             
+                                                                                                                                                                                          
 
 export function getPreviousPayoutCarryovers(
   payouts                                ,

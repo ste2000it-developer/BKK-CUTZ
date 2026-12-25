@@ -583,7 +583,7 @@ export function PayrollPage({ admin }: { admin: AdminIdentity }) {
             </div>
             <footer className="pay-confirm-actions">
               <button type="button" className="pay-secondary ui-button-secondary" disabled={Boolean(savingId)} onClick={() => setModalMode("details")}>ย้อนกลับ</button>
-              <button type="button" className="pay-cta ui-button-primary" disabled={Boolean(savingId)} onClick={() => void confirmPaid()}>
+              <button type="button" className="pay-cta ui-button-primary" disabled={!canPay || Boolean(savingId)} onClick={() => void confirmPaid()}>
                 {savingId ? "กำลังตรวจสอบและบันทึก..." : selected.totalAmount === 0 ? "ยืนยันรอบจ่าย" : "ยืนยันว่าจ่ายแล้ว"}
               </button>
             </footer>
