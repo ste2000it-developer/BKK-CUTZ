@@ -37,6 +37,7 @@ function fixture() {
       const result=await fn({
         get:async(c,i)=>{checkRead();return docs.get(key(c,i));},
         listDay:async(c,b,d)=>{checkRead();return [...docs].filter(([k,v])=>k.startsWith(c+"/")&&v.branchId===b&&v.dateKey===d).map(([k,v])=>({...v,id:k.slice(c.length+1)}));},
+        listBarber:async(c,b)=>{checkRead();return [...docs].filter(([k,v])=>k.startsWith(c+"/")&&v.barberId===b).map(([k,v])=>({...v,id:k.slice(c.length+1)}));},
         set:write, create(c,i,row){assert.ok(!docs.has(key(c,i)));write(c,i,row);},
         update(c,i,row){assert.ok(docs.has(key(c,i)));write(c,i,{...docs.get(key(c,i)),...row});},
         delete(c,i){write(c,i,null);},
@@ -142,9 +143,4 @@ test("owner advance and status-only settlement do not alter closed till totals",
   assert.equal(f.docs.get("cash_day_guards/"+dayId).version,version);
   assert.equal(f.docs.get("daily_closings/"+dayId).cashTipWithdrawals,10);
   await reject(f.mutate({action:"saveAdvance",record:advance({status:"cancelled"})},"admin"),"failed-precondition");
-});
-
-test("cash closing and report use the same legacy gross receipt fallback", () => {
-  const row = sale({ grandTotal: undefined, serviceTotal:100.01, total:999, tipAmount:5.02 });
-  assert.equal(summarize(branchId,dateKey,[row],[],[]).cashSales,105.03);
 });

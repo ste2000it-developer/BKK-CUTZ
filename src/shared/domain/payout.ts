@@ -366,7 +366,9 @@ export function buildPayoutRows(
 
   const seenTransactions = new Set<string>();
   const seenAdvances = new Set<string>();
-  transactions.forEach((transaction) => {
+  const sourceOrder = (a: { dateKey?: unknown; id?: string; barberName?: string }, b: { dateKey?: unknown; id?: string; barberName?: string }) =>
+    String(a.dateKey || "").localeCompare(String(b.dateKey || "")) || String(a.id || "").localeCompare(String(b.id || "")) || String(a.barberName || "").localeCompare(String(b.barberName || ""), "th");
+  [...transactions].sort(sourceOrder).forEach((transaction) => {
     if (isVoidedTransaction(transaction)) return;
 
     const barberId = String(transaction.barberId || "").trim();
@@ -399,7 +401,7 @@ export function buildPayoutRows(
     }
   });
 
-  attendance.forEach((record) => {
+  [...attendance].sort(sourceOrder).forEach((record) => {
     if (record.attended === false) return;
     const barberId = String(record.barberId || "").trim();
     const dateKey = String(record.dateKey || "").trim();
@@ -435,7 +437,7 @@ export function buildPayoutRows(
     getOrCreateBarberRow(rowsByBarber, barberId);
   });
 
-  advances.forEach((record) => {
+  [...advances].sort(sourceOrder).forEach((record) => {
     if (record.status === "cancelled" || record.status === "deducted") return;
     const barberId = String(record.barberId || "").trim();
     const dateKey = String(record.dateKey || "").trim();
@@ -633,3 +635,34 @@ export function usePaidPayoutSnapshots(
   }
   return [...result.values()].sort((a, b) => a.barberName.localeCompare(b.barberName, "th"));
 }
+
+export type PayoutHistorySource = { barberId?: string; payoutCycleId?: string; payoutDate?: string; status?: string; totalAmount?: number; advanceCarryoverAmount?: number };
+
+export function getPreviousPayoutCarryovers(
+  payouts: readonly PayoutHistorySource[],
+  currentPayoutCycleId: string,
+): PayoutCarryoverSource[] {
+  const latestByBarber = new Map<string, PayoutHistorySource>();
+
+  payouts.forEach((record) => {
+    if (record.status && record.status !== "paid") return;
+
+    const barberId = String(record.barberId || "").trim();
+    const cycleId = String(record.payoutCycleId || record.payoutDate || "").trim();
+    if (!barberId || !cycleId || cycleId >= currentPayoutCycleId) return;
+
+    const existing = latestByBarber.get(barberId);
+    const existingCycle = String(existing?.payoutCycleId || existing?.payoutDate || "");
+    if (!existing || cycleId > existingCycle) latestByBarber.set(barberId, record);
+  });
+
+  return Array.from(latestByBarber.entries())
+    .map(([barberId, record]) => {
+      const explicit = record.advanceCarryoverAmount == null ? NaN : Number(record.advanceCarryoverAmount);
+      const legacyNegative = Math.max(0, -Number(record.totalAmount || 0));
+      const amount = Number.isFinite(explicit) ? Math.max(0, explicit) : legacyNegative;
+      return { barberId, amount: Math.round(amount * 100) / 100 };
+    })
+    .filter((item) => item.amount > 0);
+}
+

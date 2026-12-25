@@ -164,14 +164,19 @@ service cloud.firestore {
           && resource.data.branchId == myBranchId()
         );
 
-      allow create: if isBranch()
-        && request.resource.data.branchId == myBranchId();
-
-      allow update: if isBranch()
-        && resource.data.branchId == myBranchId()
-        && request.resource.data.branchId == myBranchId();
-
-      allow create, update, delete: if isAdmin();
+      function validCurrentAttendance(row) {
+        return validId(row.barberId) && validId(row.branchId)
+          && currentBusinessDate(row.dateKey)
+          && attendanceId == row.dateKey + "_" + row.branchId + "_" + row.barberId;
+      }
+      allow create: if validCurrentAttendance(request.resource.data)
+        && (isAdmin() || (isBranch() && request.resource.data.branchId == myBranchId()));
+      allow update: if validCurrentAttendance(resource.data) && validCurrentAttendance(request.resource.data)
+        && resource.data.barberId == request.resource.data.barberId
+        && resource.data.branchId == request.resource.data.branchId
+        && resource.data.dateKey == request.resource.data.dateKey
+        && (isAdmin() || (isBranch() && resource.data.branchId == myBranchId()));
+      allow delete: if isAdmin() && validCurrentAttendance(resource.data);
     }
 
     // Events must be created with their first successful source transaction.
@@ -271,8 +276,10 @@ service cloud.firestore {
     // ประวัติการจ่ายเงินช่าง: Admin สร้างและอ่านได้
     match /barber_payouts/{payoutId} {
       allow read: if isAdmin();
-      allow create: if isAdmin();
-      allow update, delete: if false;
+      allow create, update, delete: if false;
+    }
+    match /payout_source_guards/{barberId} {
+      allow read, write: if false;
     }
 
     // ค่าใช้จ่ายร้าน / เบิกเงินสดไปซื้อของ: POS บันทึกได้ / Admin อ่านและจัดการได้

@@ -269,3 +269,23 @@ test("admin and branches cannot modify lock or append-only audit records directl
   await assertFails(getDoc(doc(as("branch-one"), "cash_mutation_audit", "audit")));
   await assertFails(getDoc(doc(guest(), "cash_mutation_audit", "audit")));
 });
+
+test("payout and its source guard cannot be written directly by admin or branch", async () => {
+  for (const db of [as("admin"),as("branch-one")]) {
+    await assertFails(setDoc(doc(db,"barber_payouts","fixture"),{barberId:"fixture-barber",status:"paid"}));
+    await assertFails(setDoc(doc(db,"payout_source_guards","fixture-barber"),{version:1}));
+    await assertFails(getDoc(doc(db,"payout_source_guards","fixture-barber")));
+  }
+});
+test("past attendance is immutable and only a correctly scoped current attendance can be created", async () => {
+  const old = {dateKey:"2025-01-01",branchId:"one",barberId:"fixture-barber",attended:true};
+  const oldId = old.dateKey+"_one_fixture-barber";
+  await env.withSecurityRulesDisabled(async context=>setDoc(doc(context.firestore(),"barber_attendance",oldId),old));
+  for (const db of [as("admin"),as("branch-one")]) {
+    await assertFails(updateDoc(doc(db,"barber_attendance",oldId),{attended:false}));
+    await assertFails(deleteDoc(doc(db,"barber_attendance",oldId)));
+    await assertFails(setDoc(doc(db,"barber_attendance","2025-01-01_one_other"),{...old,barberId:"other"}));
+    await assertFails(setDoc(doc(db,"barber_attendance","forged"),{...old,dateKey:businessDate}));
+  }
+  await assertSucceeds(setDoc(doc(as("branch-one"),"barber_attendance",businessDate+"_one_fixture-barber"),{...old,dateKey:businessDate}));
+});

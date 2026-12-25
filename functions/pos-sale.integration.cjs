@@ -34,7 +34,7 @@ test("trusted checkout commits original receipt once in a real Firestore demo tr
   });
   try {
     await Promise.all([ref("transactions", data.id).delete(), ref("transactions", "integration-new-sale").delete(),
-      ref("daily_closings", closingId).delete(), ref("cash_day_guards", closingId).delete(), ...seed.map(([c, id, row]) => ref(c, id).set(row))]);
+      ref("daily_closings", closingId).delete(), ref("payout_source_guards", barberId).delete(), ...seed.map(([c, id, row]) => ref(c, id).set(row))]);
     const results = await Promise.all([run(), run()]);
     assert.equal(results.filter(r => !r.alreadySaved).length, 1);
     assert.equal(results.filter(r => r.alreadySaved).length, 1);
@@ -49,7 +49,8 @@ test("trusted checkout commits original receipt once in a real Firestore demo tr
     assert.equal((await run()).alreadySaved, true);
   } finally {
     await Promise.all([ref("transactions", data.id).delete(), ref("transactions", "integration-new-sale").delete(),
-      ref("daily_closings", closingId).delete(), ref("cash_day_guards", closingId).delete(), ...seed.map(([c, id]) => ref(c, id).delete())]);
+      ref("daily_closings", closingId).delete(), ref("payout_source_guards", barberId).delete(), ...seed.map(([c, id]) => ref(c, id).delete())]);
+    await db.terminate();
     await deleteApp(app);
   }
 });

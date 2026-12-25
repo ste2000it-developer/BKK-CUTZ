@@ -8,6 +8,7 @@ const { createSaleStore } = require("./pos-sale-firestore");
 const { CashDayError } = require("./cash-day");
 const { closeStore } = require("./cash-closing");
 const { mutateCash } = require("./cash-mutations");
+const { recordPayout } = require("./record-payout");
 
 initializeApp();
 const db = getFirestore();
@@ -206,3 +207,5 @@ function cashCallable(operation) {
 
 exports.closeStore = cashCallable(closeStore);
 exports.mutateCash = cashCallable(mutateCash);
+exports.recordPayout = cashCallable(recordPayout);
+

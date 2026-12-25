@@ -109,6 +109,7 @@ export function PayrollPage({ admin }: { admin: AdminIdentity }) {
   const requestId = useRef(0);
 
   const cycle = cycles[index] || null;
+  const canPay = !!cycle && cycle.payoutDateKey <= new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 
   async function loadCycle(selected: PayoutCycle) {
     const token = ++requestId.current;
@@ -239,7 +240,7 @@ export function PayrollPage({ admin }: { admin: AdminIdentity }) {
   }
 
   async function confirmPaid() {
-    if (!cycle || !selected || savingId || selectedPaid) return;
+    if (!cycle || !canPay || !selected || savingId || selectedPaid) return;
     const row = selected;
     const targetCycle = cycle;
     setSavingId(row.barberId);
@@ -247,7 +248,7 @@ export function PayrollPage({ admin }: { admin: AdminIdentity }) {
     setMessage("");
     try {
       // Reconcile source data before creating an irreversible financial record.
-      // Existing transaction logic in savePayoutRecord also prevents duplicates.
+      // The callable recalculates and creates the payout atomically.
       const fresh = await withTimeout(
         loadPayoutCycleData(targetCycle.startKey, targetCycle.endKey, targetCycle.payoutDateKey),
         "ตรวจสอบยอดล่าสุดนานเกินไป ยังไม่ได้บันทึกจ่าย กรุณาลองใหม่",
@@ -553,7 +554,8 @@ export function PayrollPage({ admin }: { admin: AdminIdentity }) {
                   คนถัดไป <i className="fa-solid fa-chevron-right" aria-hidden="true" />
                 </button>
               </div>
-              {!selectedPaid && <button type="button" className="pay-cta ui-button-primary" disabled={Boolean(savingId)}
+              {!selectedPaid && !canPay && <p role="status">ยังไม่ถึงวันจ่ายของงวดนี้</p>}
+              {!selectedPaid && <button type="button" className="pay-cta ui-button-primary" disabled={!canPay || Boolean(savingId)}
                 onClick={() => setModalMode("confirm")}>
                 <i className="fa-solid fa-check" aria-hidden="true" />
                 {selected.totalAmount === 0 ? "ยืนยันรอบนี้" : "ยืนยันจ่าย " + money(selected.totalAmount)}

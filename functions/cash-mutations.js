@@ -2,6 +2,7 @@
 const { randomUUID } = require("node:crypto");
 const { fail, invalid, text, id, validDate, bangkokDate, iso, money, exactKeys, currentDate, profile, branchAccount,
   activeBarber, readDay, requireOpen, touchDay, voided, tillTip } = require("./cash-day");
+const { readUnpaidSources, touchPayoutGuard } = require("./payout-guard");
 const EXPENSE_KEYS = ["id", "branchId", "branchName", "barberId", "barberName", "amount", "reason", "note", "dateKey", "createdAt", "source"];
 const ADVANCE_KEYS = EXPENSE_KEYS.concat(["type", "status", "createdByUid", "createdByEmail"]);
 function sameRecord(a, b, keys) { return !!a && keys.every(k => a[k] === b[k]); }
@@ -50,9 +51,11 @@ async function voidSale({ tx, uid, user, data, email, now, serverTimestamp, audi
   currentDate(sale.dateKey, now);
   const days = await lockDays(tx, [sale]);
   await activeBarber(tx, data.barberId, data.barberName, sale.branchId, sale.dateKey);
+  const payoutGuards = await readUnpaidSources(tx, [sale]);
   const patch = { status: "voided", voidReason: data.reason, voidedAt: serverTimestamp(), voidedByUid: uid,
     voidedByEmail: typeof email === "string" ? email.slice(0, 320) : "", voidedByBarberId: data.barberId, voidedByBarberName: data.barberName };
   for (const day of days) touchDay(tx, day, serverTimestamp);
+  for (const guard of payoutGuards) touchPayoutGuard(tx, guard, serverTimestamp);
   tx.update("transactions", data.id, patch);
   audit(tx, auditId, uid, data.action, "transactions", data.id, sale, { ...sale, ...patch }, serverTimestamp);
   return { id: data.id, alreadySaved: false };
@@ -98,7 +101,9 @@ async function mutateCash({ uid, email, data, db, now = () => new Date(), server
       keys.filter(k => k !== "status").every(k => existing[k] === record[k]);
     const affected = expense ? [existing, record] : statusOnly ? [] : [tillTip(existing) ? existing : null, tillTip(record) ? record : null];
     const days = await lockDays(tx, affected);
+    const payoutGuards = expense ? [] : await readUnpaidSources(tx, [existing, record], { legacyCheck: true });
     for (const day of days) touchDay(tx, day, serverTimestamp);
+    for (const guard of payoutGuards) touchPayoutGuard(tx, guard, serverTimestamp);
     if (deleting) tx.delete(collection, recordId);
     else if (existing) tx.set(collection, recordId, record);
     else tx.create(collection, recordId, record);

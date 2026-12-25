@@ -1,6 +1,7 @@
 "use strict";
 const { createHash } = require("node:crypto");
 const { readDay, requireOpen, touchDay } = require("./cash-day");
+const { readUnpaidSources, touchPayoutGuard } = require("./payout-guard");
 
 const MAX_SERVICES = 50;
 const BILL_KEYS = ["id", "branchId", "branchName", "serviceGroup", "barberId", "barberName", "services",
@@ -148,7 +149,9 @@ async function recordPosSale({ uid, data, db, now = () => new Date(), serverTime
         cents(data.grandTotal) !== cents(grandTotal)) changed();
     if (data.paymentMethod === "scan") await verifySlip(data);
     if (data.dateKey !== bangkokDate(now())) fail("failed-precondition", "วันที่บิลไม่ตรงกับวันทำการปัจจุบัน");
+    const payoutGuards = await readUnpaidSources(tx, [data]);
     touchDay(tx, day, serverTimestamp);
+    for (const guard of payoutGuards) touchPayoutGuard(tx, guard, serverTimestamp);
     tx.create("transactions", data.id, {
       ...data, services, serviceTotal, total: serviceTotal, grandTotal,
       createdAtServer: serverTimestamp(), checkoutRequestHash: hash, checkoutUid: uid,
@@ -167,3 +170,4 @@ function validateSlipMetadata(data, metadata) {
   }
 }
 module.exports = { recordPosSale, validateSlipMetadata, SaleError, MAX_SERVICES, bangkokDate };
+

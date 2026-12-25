@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 
 // These unit tests exercise validation/pure helpers only. Never initialize live Firebase.
-const mock = vi.hoisted(() => ({ read: vi.fn() }));
-vi.mock("../client", () => ({ db: {} }));
+const mock = vi.hoisted(() => ({ read: vi.fn(), call:vi.fn() }));
+vi.mock("../client", () => ({ db: {}, app: {} }));
 vi.mock("firebase/firestore", () => ({ collection: (_:unknown,name:string) => name, getDocsFromServer: mock.read, doc:vi.fn(), query:vi.fn(), where:vi.fn(), runTransaction:vi.fn(), serverTimestamp:vi.fn() }));
+vi.mock("firebase/functions", () => ({ getFunctions:vi.fn(), httpsCallable:()=>mock.call }));
 import {
+  savePayoutRecord,
   createPayoutIfMissing,
   listPayoutCycleSources,
   getPreviousPayoutCarryovers,
@@ -121,4 +123,15 @@ it("fails closed when advance data cannot be loaded instead of inventing zero ad
 });
 it("always uses the actual Firestore document ID", () => {
   expect(mapFirestoreRecords([{id:"real",data:()=>({id:"fake"})}])).toEqual([{id:"real"}]);
+});
+
+it("sends the receipt to the server and handles idempotent retry", async () => {
+  const receipt = {} as Parameters<typeof savePayoutRecord>[1];
+  mock.call.mockResolvedValueOnce({data:{id:"p",alreadySaved:false}});
+  await savePayoutRecord("p", receipt);
+  expect(mock.call).toHaveBeenLastCalledWith({id:"p",receipt});
+  mock.call.mockResolvedValueOnce({data:{id:"p",alreadySaved:true}});
+  await expect(savePayoutRecord("p", receipt)).rejects.toBeInstanceOf(PayoutAlreadyExistsError);
+  mock.call.mockRejectedValueOnce({code:"functions/already-exists"});
+  await expect(savePayoutRecord("p", receipt)).rejects.toBeInstanceOf(PayoutAlreadyExistsError);
 });

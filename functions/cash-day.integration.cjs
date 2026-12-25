@@ -38,7 +38,7 @@ test("real Firestore transactions serialize closing against sale, void, expense 
       const cleanup=async()=>{
         const audits=await db.collection("cash_mutation_audit").where("recordId","==",id).get();
         await Promise.all([...seed.map(([c,i])=>ref(c,i).delete()),ref(collection,id).delete(),ref("daily_closings",dayId).delete(),
-          ref("cash_day_guards",dayId).delete(),ref("admin_notifications","store-closed_"+dayId).delete(),...audits.docs.map(d=>d.ref.delete())]);
+          ref("cash_day_guards",dayId).delete(),ref("payout_source_guards",barberId).delete(),ref("admin_notifications","store-closed_"+dayId).delete(),...audits.docs.map(d=>d.ref.delete())]);
       };
       try {
         await cleanup();
