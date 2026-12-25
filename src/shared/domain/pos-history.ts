@@ -1,8 +1,9 @@
 import type { TransactionHistoryRecord } from "../firebase/repositories/transactions";
+import { satang } from "./money";
 
 export function historyAmounts(transaction: TransactionHistoryRecord) {
-  const serviceTotal = Number(transaction.serviceTotal ?? transaction.total ?? 0);
-  const tipAmount = Number(transaction.tipAmount || 0);
+  const tipAmount = Number(transaction.tipAmount ?? 0);
+  const serviceTotal = Number(transaction.serviceTotal ?? transaction.total ?? (transaction.grandTotal == null ? 0 : Number(transaction.grandTotal) - tipAmount));
   return { serviceTotal, tipAmount, grandTotal: Number(transaction.grandTotal ?? serviceTotal + tipAmount) };
 }
 export function historyServices(transaction: TransactionHistoryRecord): { name: string; detail: string; price: number }[] {
@@ -29,4 +30,14 @@ export function formatDateTime(value?: unknown) {
     date = new Date(String(value || ""));
   }
   return Number.isNaN(date.getTime()) ? "-" : date.toLocaleString("th-TH", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+// Recorded receipts follow the original stored final amount, not today's catalog.
+// For legacy records without grandTotal use service + tip (integer satang).
+export function recordedSaleSatang(transaction: TransactionHistoryRecord): number {
+  const numeric = (value: unknown) => { if (typeof value !== "number") throw new Error("พบจำนวนเงินในบิลไม่ถูกต้อง"); return satang(value); };
+  if (transaction.grandTotal != null) return numeric(transaction.grandTotal);
+  const service = transaction.serviceTotal ?? transaction.total;
+  if (service == null) throw new Error("ไม่พบยอดขายที่บันทึกไว้ กรุณาตรวจสอบบิล");
+  return numeric(service) + numeric(transaction.tipAmount ?? 0);
 }

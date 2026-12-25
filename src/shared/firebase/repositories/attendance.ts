@@ -3,7 +3,6 @@ import { getFunctions, httpsCallable } from "firebase/functions";
 import { app, db } from "../client";
 import { attendanceId, type Barber, type PosBranch, type Presence, type ReaderResult, type ReaderScan } from "../../domain/pos-attendance";
 import { bangkokBusinessDate, cashDifference, type CashClosingInput } from "../../domain/cash-closing";
-import { loadCashClosingSummary } from "./cash-closing";
 export { loadCashClosingSummary } from "./cash-closing";
 
 async function sendAdminNotificationPush(notificationId: string) {
@@ -82,45 +81,17 @@ export async function saveStoreClosing(branch: PosBranch, barbers: readonly Barb
   }
   const actualCash = cashDifference(cash.actualCash, 0);
   cashDifference(cash.actualCash, cash.summary.expectedCash);
-  const fresh = await loadCashClosingSummary(branch.id, dateKey);
-  if (fresh.cashSales !== cash.summary.cashSales || fresh.shopExpenses !== cash.summary.shopExpenses
-    || fresh.cashTipWithdrawals !== cash.summary.cashTipWithdrawals || fresh.expectedCash !== cash.summary.expectedCash) {
-    throw new Error("รายการเงินสดเปลี่ยนแล้ว กรุณาย้อนกลับและเปิดสรุปใหม่");
-  }
-  const difference = cashDifference(actualCash, fresh.expectedCash);
+  const close = httpsCallable<
+    { branchId: string; dateKey: string; closerId: string; closerName: string; summary: CashClosingInput["summary"]; actualCash: number },
+    { id: string; notificationId: string; alreadyClosed: boolean }
+  >(getFunctions(app, "asia-southeast1"), "closeStore");
+  const result = await close({ branchId: branch.id, dateKey, closerId: closer.id, closerName: closer.name, summary: cash.summary, actualCash });
   const id = `${branch.id}_${dateKey}`;
-  const notificationId = "store-closed_" + id;
-
-  await runTransaction(db, async (batch) => {
-    const closingRef = doc(db, "daily_closings", id);
-    const existing = await batch.get(closingRef);
-    if (existing.exists()) throw new Error("สาขานี้มีประวัติปิดร้านของวันนี้แล้ว ไม่สามารถบันทึกซ้ำได้");
-    if (dateKey !== bangkokBusinessDate()) throw new Error("วันที่เปลี่ยนแล้ว กรุณาเปิดสรุปใหม่");
-    // All writes commit together: a failed closing never checks anybody out.
-    batch.set(closingRef, {
-      id, ...fresh, actualCash, difference, cashClosingVersion: 1,
-      branchName: branch.name || "", dateKey, closedByBarberId: closer.id,
-      closedByBarberName: closer.name, closedAt: serverTimestamp(), closedBarberCount: barbers.length,
-    });
-    batch.set(doc(db, "admin_notifications", notificationId), {
-      id: notificationId, type: "store_closed", closingId: id,
-      barberId: closer.id, barberName: closer.name, branchId: branch.id, branchName: branch.name || "",
-      eventAt: serverTimestamp(), createdAt: serverTimestamp(), read: false,
-      message: closer.name + " ปิดร้านแล้ว",
-    });
-    for (const barber of barbers) {
-      const checkout = { active: false, checkOutAt: serverTimestamp(), updatedAt: serverTimestamp(), checkOutReason: "store_closed" };
-      batch.set(doc(db, "barber_presence", barber.id), checkout, { merge: true });
-      batch.set(doc(db, "barber_attendance", attendanceId(branch.id, barber.id, dateKey)), {
-        barberId: barber.id, barberName: barber.name || "", branchId: branch.id, branchName: branch.name || "", dateKey, attended: true, ...checkout,
-      }, { merge: true });
-    }
-  });
-
-  // The Firestore transaction is the source of truth for closing success.
-  // Deliver the admin push independently so a slow FCM request cannot keep
-  // the cashier stuck on the "saving" screen after closing has committed.
-  void sendAdminNotificationPush(notificationId).catch((issue: unknown) => {
+  if (result.data.id !== id || result.data.notificationId !== "store-closed_" + id) {
+    throw new Error("ไม่สามารถยืนยันการปิดร้านได้ กรุณาตรวจสอบอีกครั้ง");
+  }
+  // Server transaction creates the closing, notification and checkouts together.
+  void sendAdminNotificationPush(result.data.notificationId).catch((issue: unknown) => {
     console.error("Admin store-closing push failed:", issue);
   });
 }

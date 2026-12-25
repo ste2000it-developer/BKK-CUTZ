@@ -1,13 +1,11 @@
 import {
   collection,
-  deleteDoc,
-  doc,
-  getDocs,
+  getDocsFromServer,
   query,
-  setDoc,
   where,
 } from "firebase/firestore";
 import { db } from "../client";
+import { callCashMutation } from "./cash-actions";
 import { localDateKey } from "../../domain/pos-attendance";
 
 export type BarberAdvanceType = "advance" | "tip";
@@ -85,7 +83,7 @@ export async function saveBarberAdvance(input: SaveBarberAdvanceInput): Promise<
     source: input.source || "admin",
   };
 
-  await setDoc(doc(db, "barber_advances", id), record);
+  await callCashMutation({ action: "saveAdvance", record });
   return record;
 }
 
@@ -106,20 +104,20 @@ export async function listBarberAdvances(
     q = collection(db, "barber_advances");
   }
 
-  const snap = await getDocs(q);
+  const snap = await getDocsFromServer(q);
   return snap.docs
-    .map((docSnap) => ({ id: docSnap.id, ...docSnap.data() } as BarberAdvanceRecord))
+    .map((docSnap) => ({ ...docSnap.data(), id: docSnap.id } as BarberAdvanceRecord))
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 }
 
 export async function listBarberAdvancesByBarber(barberId: string): Promise<BarberAdvanceRecord[]> {
   const q = query(collection(db, "barber_advances"), where("barberId", "==", barberId));
-  const snap = await getDocs(q);
+  const snap = await getDocsFromServer(q);
   return snap.docs
-    .map((docSnap) => ({ id: docSnap.id, ...docSnap.data() } as BarberAdvanceRecord))
+    .map((docSnap) => ({ ...docSnap.data(), id: docSnap.id } as BarberAdvanceRecord))
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 }
 
 export async function deleteBarberAdvance(id: string): Promise<void> {
-  await deleteDoc(doc(db, "barber_advances", id));
+  await callCashMutation({ action: "deleteAdvance", id });
 }

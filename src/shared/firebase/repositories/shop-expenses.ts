@@ -1,13 +1,11 @@
 import {
   collection,
-  deleteDoc,
-  doc,
-  getDocs,
+  getDocsFromServer,
   query,
-  setDoc,
   where,
 } from "firebase/firestore";
 import { db } from "../client";
+import { callCashMutation } from "./cash-actions";
 import { localDateKey } from "../../domain/pos-attendance";
 
 export type ShopExpenseRecord = {
@@ -74,7 +72,7 @@ export async function saveShopExpense(input: SaveShopExpenseInput): Promise<Shop
     source: input.source || "pos",
   };
 
-  await setDoc(doc(db, "shop_expenses", id), record);
+  await callCashMutation({ action: "saveExpense", record });
   return record;
 }
 
@@ -87,17 +85,17 @@ export async function listShopExpensesByBranchAndDate(
     where("branchId", "==", branchId),
     where("dateKey", "==", dateKey),
   );
-  const snap = await getDocs(q);
+  const snap = await getDocsFromServer(q);
   return snap.docs
-    .map((docSnap) => ({ id: docSnap.id, ...docSnap.data() } as ShopExpenseRecord))
+    .map((docSnap) => ({ ...docSnap.data(), id: docSnap.id } as ShopExpenseRecord))
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 }
 
 export async function listShopExpensesByDate(dateKey: string): Promise<ShopExpenseRecord[]> {
   const q = query(collection(db, "shop_expenses"), where("dateKey", "==", dateKey));
-  const snap = await getDocs(q);
+  const snap = await getDocsFromServer(q);
   return snap.docs
-    .map((docSnap) => ({ id: docSnap.id, ...docSnap.data() } as ShopExpenseRecord))
+    .map((docSnap) => ({ ...docSnap.data(), id: docSnap.id } as ShopExpenseRecord))
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 }
 
@@ -110,19 +108,19 @@ export async function listShopExpensesByDateRange(
     where("dateKey", ">=", startDateKey),
     where("dateKey", "<=", endDateKey),
   );
-  const snap = await getDocs(q);
+  const snap = await getDocsFromServer(q);
   return snap.docs
-    .map((docSnap) => ({ id: docSnap.id, ...docSnap.data() } as ShopExpenseRecord))
+    .map((docSnap) => ({ ...docSnap.data(), id: docSnap.id } as ShopExpenseRecord))
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 }
 
 export async function listAllShopExpenses(): Promise<ShopExpenseRecord[]> {
-  const snap = await getDocs(collection(db, "shop_expenses"));
+  const snap = await getDocsFromServer(collection(db, "shop_expenses"));
   return snap.docs
-    .map((docSnap) => ({ id: docSnap.id, ...docSnap.data() } as ShopExpenseRecord))
+    .map((docSnap) => ({ ...docSnap.data(), id: docSnap.id } as ShopExpenseRecord))
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 }
 
 export async function deleteShopExpense(id: string): Promise<void> {
-  await deleteDoc(doc(db, "shop_expenses", id));
+  await callCashMutation({ action: "deleteExpense", id });
 }
