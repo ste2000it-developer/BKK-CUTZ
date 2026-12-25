@@ -58,3 +58,7 @@ The Vite base path is set to `/BKK-CUTZ/` for this repository. If the repository
 ## Device Compatibility
 
 Keep the Firestore reader contract documented in `README.txt` unchanged during the UI migration: the POS watches `reader_scans`, performs check-in, and writes the result under `reader_results/{scanId}` for the ESP32 reader.
+
+## Backup and recovery (experimental)
+
+Follow [the recovery runbook](ops/disaster-recovery.md). The automated test exports and imports only the fixed local demo project with synthetic data. Production cloud backup schedules and recovery cutover require explicit owner review and authorization; do not deploy `firebase.recovery.json` or the demo Storage rules.

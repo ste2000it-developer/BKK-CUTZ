@@ -44,3 +44,22 @@ jobs:
       - run: npm ci --prefix functions --no-audit --no-fund
       - name: Run Security Rules and server transactions against a demo project only
         run: npx --yes firebase-tools@14 emulators:exec --only firestore --project demo-bkk-cutz-security "node --test --test-concurrency=1 security/firestore-rules-check.mjs functions/pos-sale.integration.cjs functions/cash-day.integration.cjs functions/record-payout.integration.cjs functions/financial-adjustments.integration.cjs"
+
+  recovery-drill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: functions/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: npm ci --prefix functions --no-audit --no-fund
+      - run: node --test scripts/recovery-artifact.check.mjs
+      - name: Export and restore the synthetic Firestore/Auth/Storage demo only
+        run: node scripts/recovery-rehearsal.mjs
