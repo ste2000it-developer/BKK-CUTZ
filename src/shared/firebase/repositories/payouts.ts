@@ -1,7 +1,7 @@
 import {
   collection,
   doc,
-  getDocs,
+  getDocsFromServer,
   query,
   runTransaction,
   serverTimestamp,
@@ -73,8 +73,8 @@ export function mapFirestoreRecords<T extends object>(
   documents: readonly SnapshotLike<T>[],
 ): Array<T & { id: string }> {
   return documents.map((snapshot) => ({
-    id: snapshot.id,
     ...snapshot.data(),
+    id: snapshot.id,
   }));
 }
 
@@ -109,10 +109,10 @@ export function getPreviousPayoutCarryovers(
 export async function listPayoutCycleSources(): Promise<PayoutCycleSources> {
   const [transactionSnapshot, attendanceSnapshot, payoutSnapshot, advanceSnapshot] =
     await Promise.all([
-      getDocs(collection(db, "transactions")),
-      getDocs(collection(db, "barber_attendance")),
-      getDocs(collection(db, "barber_payouts")),
-      getDocs(collection(db, "barber_advances")).catch(() => ({ docs: [] as any[] })),
+      getDocsFromServer(collection(db, "transactions")),
+      getDocsFromServer(collection(db, "barber_attendance")),
+      getDocsFromServer(collection(db, "barber_payouts")),
+      getDocsFromServer(collection(db, "barber_advances")),
     ]);
 
   return {
@@ -144,9 +144,9 @@ export async function loadPayoutCycleData(
   );
   const [transactionSnapshot, attendanceSnapshot, payoutSnapshot, advances] =
     await Promise.all([
-      getDocs(transactionQuery),
-      getDocs(attendanceQuery),
-      getDocs(collection(db, "barber_payouts")),
+      getDocsFromServer(transactionQuery),
+      getDocsFromServer(attendanceQuery),
+      getDocsFromServer(collection(db, "barber_payouts")),
       listBarberAdvances(startKey, endKey),
     ]);
 
@@ -160,7 +160,7 @@ export async function loadPayoutCycleData(
       attendanceSnapshot.docs,
     ),
     paidPayouts: payouts.filter(
-      (record) => String(record.payoutCycleId || record.payoutDate || "") === payoutCycleId,
+      (record) => (!record.status || record.status === "paid") && String(record.payoutCycleId || record.payoutDate || "") === payoutCycleId,
     ),
     advances,
     previousCarryovers: getPreviousPayoutCarryovers(payouts, payoutCycleId),
@@ -168,7 +168,7 @@ export async function loadPayoutCycleData(
 }
 
 export async function listPayoutHistory(): Promise<PayoutRecord[]> {
-  const snapshot = await getDocs(collection(db, "barber_payouts"));
+  const snapshot = await getDocsFromServer(collection(db, "barber_payouts"));
   return mapFirestoreRecords(snapshot.docs);
 }
 

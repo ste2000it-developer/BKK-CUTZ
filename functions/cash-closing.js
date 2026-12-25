@@ -12,7 +12,14 @@ function summarize(branchId, dateKey, sales, expenses, tips) {
     if (!Number.isSafeInteger(next) || Math.abs(next) > 10000000000) fail("failed-precondition", "ยอดรวมเกินขอบเขตที่รองรับ");
     return next;
   }, 0);
-  const cash = sum(sales.filter(r => inDay(r) && r.paymentMethod === "cash" && !voided(r)).map(r => r.grandTotal ?? r.total ?? r.serviceTotal));
+  const cash = sum(sales.filter(r => inDay(r) && r.paymentMethod === "cash" && !voided(r)).map(r => {
+    if (r.grandTotal != null) return r.grandTotal;
+    const service = r.serviceTotal ?? r.total;
+    if (typeof service !== "number" || !Number.isFinite(service) || service < 0 ||
+        (r.tipAmount != null && (typeof r.tipAmount !== "number" || !Number.isFinite(r.tipAmount) || r.tipAmount < 0)))
+      fail("failed-precondition", "พบยอดขายเดิมไม่ถูกต้อง กรุณาตรวจสอบ");
+    return (Math.round((service + Number.EPSILON) * 100) + Math.round(((r.tipAmount ?? 0) + Number.EPSILON) * 100)) / 100;
+  }));
   const shop = sum(expenses.filter(inDay).map(r => r.amount));
   const tip = sum(tips.filter(r => inDay(r) && tillTip(r)).map(r => r.amount));
   return { branchId, businessDate: dateKey, cashSales: cash / 100, shopExpenses: shop / 100,

@@ -42,3 +42,11 @@ it("sorts branches by code using numeric order, independently of name and active
   expect(buildBranchNetwork(source, day).map(b => b.id)).toEqual(["BKK-1", "BKK-2", "BKK-10"]);
   expect(buildBranchNetwork(source, day, true).map(b => b.id)).toEqual(["BKK-1", "BKK-2", "BKK-10"]);
 });
+
+it("uses stored paid total, including grand-total-only legacy bills, and never hides corrupt active bills", () => {
+  const source = data();
+  source.transactions = [{id:"legacy",branchId:"a",dateKey:day,grandTotal:120,tipAmount:20},{id:"new",branchId:"a",dateKey:day,serviceTotal:0.1,tipAmount:0.2}];
+  expect(buildBranchNetwork(source,day).find(b=>b.id==="a")?.sales).toBe(120.3);
+  source.transactions.push({id:"bad",branchId:"a",dateKey:day,total:NaN});
+  expect(()=>buildBranchNetwork(source,day)).toThrow();
+});

@@ -1,9 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 
 // These unit tests exercise validation/pure helpers only. Never initialize live Firebase.
+const mock = vi.hoisted(() => ({ read: vi.fn() }));
 vi.mock("../client", () => ({ db: {} }));
+vi.mock("firebase/firestore", () => ({ collection: (_:unknown,name:string) => name, getDocsFromServer: mock.read, doc:vi.fn(), query:vi.fn(), where:vi.fn(), runTransaction:vi.fn(), serverTimestamp:vi.fn() }));
 import {
   createPayoutIfMissing,
+  listPayoutCycleSources,
   getPreviousPayoutCarryovers,
   mapFirestoreRecords,
   PayoutAlreadyExistsError,
@@ -108,4 +111,14 @@ describe("getPreviousPayoutCarryovers", () => {
       { barberId: "barber01", amount: 250 },
     ]);
   });
+});
+it("fails closed when advance data cannot be loaded instead of inventing zero advances", async () => {
+  mock.read.mockImplementation(async (name:string) => {
+    if(name==="barber_advances") throw new Error("offline");
+    return {docs:[]};
+  });
+  await expect(listPayoutCycleSources()).rejects.toThrow("offline");
+});
+it("always uses the actual Firestore document ID", () => {
+  expect(mapFirestoreRecords([{id:"real",data:()=>({id:"fake"})}])).toEqual([{id:"real"}]);
 });

@@ -1,4 +1,4 @@
-import { collection, getDocs, query, where } from "firebase/firestore";
+import { collection, getDocsFromServer, query, where } from "firebase/firestore";
 import { db } from "../client";
 
 export type TransactionHistoryRecord = {
@@ -28,14 +28,14 @@ export type TransactionHistoryRecord = {
 export async function listTransactionsByDate(
   dateKey: string,
 ): Promise<TransactionHistoryRecord[]> {
-  const result = await getDocs(
+  const result = await getDocsFromServer(
     query(collection(db, "transactions"), where("dateKey", "==", dateKey)),
   );
 
   const transactions = result.docs
     .map((snapshot) => ({
-      id: snapshot.id,
       ...snapshot.data(),
+      id: snapshot.id,
     })) as TransactionHistoryRecord[];
 
   return transactions.sort((first, second) => {
@@ -49,7 +49,7 @@ export async function listTransactionsByDateRange(
   startDateKey: string,
   endDateKey: string,
 ): Promise<TransactionHistoryRecord[]> {
-  const result = await getDocs(
+  const result = await getDocsFromServer(
     query(
       collection(db, "transactions"),
       where("dateKey", ">=", startDateKey),
@@ -59,8 +59,8 @@ export async function listTransactionsByDateRange(
 
   const transactions = result.docs
     .map((snapshot) => ({
-      id: snapshot.id,
       ...snapshot.data(),
+      id: snapshot.id,
     })) as TransactionHistoryRecord[];
 
   return transactions.sort((first, second) => {

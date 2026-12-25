@@ -1,4 +1,6 @@
 import { isVoidedTransaction } from "./transaction-status";
+import { recordedSaleSatang } from "./pos-history";
+import { satang } from "./money";
 import type { TransactionHistoryRecord } from "../firebase/repositories/transactions";
 export type NetworkBranch = { id: string; name?: string; serviceGroup?: string; active?: boolean };
 export type NetworkPresence = { id: string; barberId: string; barberName?: string; branchId: string; dateKey: string; active: boolean; attended?: boolean; branchName?: string };
@@ -6,7 +8,6 @@ export type NetworkClosing = { id: string; branchId: string; branchName?: string
 export type NetworkData = { branches: NetworkBranch[]; transactions: TransactionHistoryRecord[]; presence: NetworkPresence[]; closings: NetworkClosing[] };
 export type BranchNode = { id: string; name: string; status: "working" | "closed" | "idle" | "disabled" | "recorded" | "unknown"; sales: number; tips: number; bills: number; barbers: NetworkPresence[]; closing?: NetworkClosing };
 export const branchStatus = { working: "มีช่างเข้างาน", closed: "ปิดร้านแล้ว", idle: "ยังไม่มีช่างเข้างาน", disabled: "สาขาปิดใช้งาน", recorded: "มีข้อมูลการทำงาน", unknown: "ไม่มีข้อมูลในวันที่เลือก" };
-const money = (value: unknown) => { const n = Number(value ?? 0); return Number.isFinite(n) ? Math.round(n * 100) : 0; };
 export function buildBranchNetwork(data: NetworkData, dateKey: string, historical = false): BranchNode[] {
   const nodes = new Map<string, BranchNode>();
   const ensure = (id: string, name?: string) => {
@@ -18,8 +19,8 @@ export function buildBranchNetwork(data: NetworkData, dateKey: string, historica
     if (tx.dateKey !== dateKey || isVoidedTransaction(tx)) continue;
     const node = ensure(tx.branchId || "", tx.branchName);
     // Match existing summary: service revenue plus tips; no voided bills.
-    node.sales += money(tx.serviceTotal ?? tx.total) + money(tx.tipAmount);
-    node.tips += money(tx.tipAmount); node.bills++;
+    node.sales += recordedSaleSatang(tx);
+    node.tips += satang(tx.tipAmount ?? 0); node.bills++;
   }
   for (const row of data.presence) {
     if (row.dateKey !== dateKey || (historical ? row.attended === false : !row.active)) continue;

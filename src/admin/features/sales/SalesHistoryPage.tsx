@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AppSelect } from "../../components/AppSelect";
 import { AdminDateNavigator, adminDateLabel } from "../../components/AdminDateNavigator";
 import { bangkokBusinessDate } from "../../../shared/domain/cash-closing";
-import { historyAmounts, historyServices } from "../../../shared/domain/pos-history";
+import { historyAmounts, historyServices, recordedSaleSatang } from "../../../shared/domain/pos-history";
 import { isVoidedTransaction } from "../../../shared/domain/transaction-status";
 import { listBranches, type BranchRecord } from "../../../shared/firebase/repositories/branches";
 import { listTransactionsByDate, type TransactionHistoryRecord } from "../../../shared/firebase/repositories/transactions";
@@ -36,10 +36,8 @@ const time = (input: unknown) => {
 };
 // Exactly the same definition of recorded sales as the existing dashboard:
 // service revenue + tips; voided transactions never count.
-const saleAmount = (row: TransactionHistoryRecord) => {
-  const amounts = historyAmounts(row);
-  const value = amounts.serviceTotal + amounts.tipAmount;
-  return Number.isFinite(value) ? value : 0;
+const saleText = (row: TransactionHistoryRecord) => {
+  try { return money(recordedSaleSatang(row) / 100); } catch { return "—"; }
 };
 const shortId = (id: string) => id.length <= 20 ? id : id.slice(0, 8) + "…" + id.slice(-6);
 
@@ -73,6 +71,7 @@ export function SalesHistoryPage() {
     void Promise.all([listTransactionsByDate(dateKey), listBranches()])
       .then(([rows, branchRows]) => {
         if (!live) return;
+        rows.filter(row => !isVoidedTransaction(row)).forEach(recordedSaleSatang);
         setTransactions(rows);
         setBranches(branchRows);
         setLoadedDate(dateKey);
@@ -103,7 +102,7 @@ export function SalesHistoryPage() {
   );
   const active = branchTransactions.filter((row) => !isVoidedTransaction(row));
   const cancelled = branchTransactions.length - active.length;
-  const totalSales = active.reduce((sum, row) => sum + saleAmount(row), 0);
+  const totalSales = active.reduce((sum, row) => sum + recordedSaleSatang(row), 0) / 100;
 
   const filtered = useMemo(() => {
     const term = search.trim().toLocaleLowerCase("th");
@@ -250,7 +249,7 @@ export function SalesHistoryPage() {
                     <small>{paymentName(row.paymentMethod)} · {time(row.createdAt)}</small>
                   </span>
                   <span className="sales-row-side">
-                    <strong className={voided ? "is-voided" : ""}>{money(saleAmount(row))}</strong>
+                    <strong className={voided ? "is-voided" : ""}>{saleText(row)}</strong>
                     <span className={voided ? "sales-state is-voided" : "sales-state is-active"}>
                       {voided ? "ยกเลิก" : "สำเร็จ"}
                     </span>
@@ -286,7 +285,7 @@ export function SalesHistoryPage() {
             <div className="sales-receipt-scroll">
               <div className="sales-receipt-hero">
                 <span>ยอดเงินในบิล</span>
-                <strong>{money(saleAmount(selected))}</strong>
+                <strong>{saleText(selected)}</strong>
                 <span className={selectedVoided ? "sales-state is-voided" : "sales-state is-active"}>
                   {selectedVoided ? "ยกเลิกแล้ว · ไม่รวมในยอดขาย" : "บิลสำเร็จ"}
                 </span>
@@ -310,7 +309,7 @@ export function SalesHistoryPage() {
               <div className="sales-receipt-totals">
                 <div><span>ค่าบริการ</span><strong>{money(historyAmounts(selected).serviceTotal)}</strong></div>
                 <div><span>ทิป</span><strong>{money(historyAmounts(selected).tipAmount)}</strong></div>
-                <div className="sales-receipt-total"><span>รวม</span><strong>{money(saleAmount(selected))}</strong></div>
+                <div className="sales-receipt-total"><span>รวม</span><strong>{saleText(selected)}</strong></div>
               </div>
               {selectedVoided && <section className="sales-void-details" aria-label="ข้อมูลการยกเลิก">
                 <h4><i className="fa-solid fa-ban" aria-hidden="true" /> รายการยกเลิก</h4>

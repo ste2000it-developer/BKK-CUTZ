@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { sumMoney } from "../../../shared/domain/money";
 import { bangkokBusinessDate } from "../../../shared/domain/cash-closing";
 import { branchStatus, buildBranchNetwork, type NetworkData } from "../../../shared/domain/branch-network";
 import { watchBranchNetwork } from "../../../shared/firebase/repositories/branch-network";
@@ -51,8 +52,14 @@ export function DashboardPage() {
     return watchBranchNetwork(
       dateKey,
       (data, cached) => {
-        setSnapshot({ dateKey, data, cached });
-        setError("");
+        try {
+          buildBranchNetwork(data, dateKey);
+          setSnapshot({ dateKey, data, cached });
+          setError("");
+        } catch (issue) {
+          setSnapshot(null);
+          setError(issue instanceof Error ? issue.message : "ข้อมูลยอดขายไม่ถูกต้อง");
+        }
       },
       (issue) => {
         console.error("Admin dashboard load failed:", issue);
@@ -66,7 +73,7 @@ export function DashboardPage() {
     () => (current ? buildBranchNetwork(current.data, dateKey) : []),
     [current, dateKey],
   );
-  const totalSales = branches.reduce((sum, branch) => sum + branch.sales, 0);
+  const totalSales = sumMoney(branches.map(branch => branch.sales));
   const totalBills = branches.reduce((sum, branch) => sum + branch.bills, 0);
   const checkedInBarbers = branches.reduce((sum, branch) => sum + branch.barbers.length, 0);
   const workingBranches = branches.filter((branch) => branch.status === "working").length;

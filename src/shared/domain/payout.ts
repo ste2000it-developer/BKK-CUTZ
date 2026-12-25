@@ -1,4 +1,5 @@
 import { isVoidedTransaction } from "./transaction-status";
+import { satang } from "./money";
 export type PayoutTransaction = {
   id?: string;
   barberId?: unknown;
@@ -13,6 +14,7 @@ export type PayoutTransaction = {
 };
 
 export type PayoutAttendance = {
+  attended?: boolean;
   barberId?: unknown;
   barberName?: string;
   dateKey?: unknown;
@@ -62,6 +64,7 @@ export type PayoutDailyBreakdown = Omit<PayoutDailyAccumulator, "branches"> & {
 };
 
 export type PayoutRow = {
+  snapshotIncomplete?: boolean;
   barberId: string;
   barberName: string;
   days: Map<string, PayoutDailyAccumulator>;
@@ -105,6 +108,7 @@ export type PayoutWriteData = {
   advanceAmount?: number;
   advanceCarryoverAmount?: number;
   advanceIds?: string[];
+  advanceDetails?: PayoutAdvanceItem[];
   totalAmount: number;
   guaranteeBase: number;
   dailyBreakdown: Array<{
@@ -161,10 +165,8 @@ export function createPayoutWriteData(
         advanceAmount: day.advanceAmount ?? 0,
         totalAmount: day.totalAmount,
       };
-      if (day.tipAdvanceAmount && day.tipAdvanceAmount > 0) {
-        item.grossTipAmount = day.grossTipAmount;
-        item.tipAdvanceAmount = day.tipAdvanceAmount;
-      }
+      if (day.grossTipAmount !== undefined) item.grossTipAmount = day.grossTipAmount;
+      if (day.tipAdvanceAmount && day.tipAdvanceAmount > 0) item.tipAdvanceAmount = day.tipAdvanceAmount;
       return item;
     }),
     transactionIds: row.transactionIds,
@@ -173,8 +175,9 @@ export function createPayoutWriteData(
     paidByEmail: paidBy.email || "",
   };
 
-  if (row.tipAdvanceAmount && row.tipAdvanceAmount > 0) {
-    result.grossTipAmount = row.grossTipAmount;
+  if (row.advances.length) result.advanceDetails = row.advances.map(a => ({ id: a.id, dateKey: a.dateKey, amount: a.amount, reason: a.reason || "", note: a.note || "", type: a.type || "advance" }));
+  if ((row.tipAdvanceAmount || 0) > 0) {
+    result.grossTipAmount = row.grossTipAmount ?? row.tipAmount;
     result.tipAdvanceAmount = row.tipAdvanceAmount;
   }
 
@@ -194,11 +197,11 @@ export function toDateKey(date: Date): string {
 }
 
 export function fromDateKey(value: unknown): Date {
-  const [year, month, day] = String(value || "")
-    .split("-")
-    .map(Number);
-
-  return new Date(year, month - 1, day);
+  const key = String(value || "");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return new Date(NaN);
+  const [year, month, day] = key.split("-").map(Number);
+  const date = new Date(year, month - 1, day);
+  return toDateKey(date) === key ? date : new Date(NaN);
 }
 
 export function getPayoutCycle(payoutDate: Date): PayoutCycle {
@@ -259,20 +262,19 @@ export function getGuaranteeBase(barberId: string): number {
   return barberId === "barber01" ? 500 : 400;
 }
 
-export function calculateTransactionCommission(
-  transaction: PayoutTransaction,
-): number {
-  if (isVoidedTransaction(transaction)) return 0;
-  const services = Array.isArray(transaction.services)
-    ? transaction.services as Array<{ price?: unknown }>
-    : [];
+// Use integer satang for financial arithmetic. A half-satang commission is rounded
+// once per service; the existing 50% rate and ฿100 per-service cap are unchanged.
+const baht = (v: number) => v / 100;
+const addMoney = (a: number, b: number) => baht(satang(a) + satang(b));
 
-  return services
-    .filter((service) => Number(service.price || 0) > 0)
-    .reduce((sum, service) => {
-      const price = Math.max(0, Number(service.price || 0));
-      return sum + Math.min(price / 2, 100);
-    }, 0);
+export function calculateTransactionCommission(transaction: PayoutTransaction): number {
+  if (isVoidedTransaction(transaction)) return 0;
+  const services = Array.isArray(transaction.services) ? transaction.services : [];
+  return baht(services.reduce((sum, service) => {
+    const price = Number(service?.price ?? 0);
+    if (!Number.isFinite(price) || price <= 0) return sum;
+    return sum + Math.min(Math.round(satang(price) / 2), 10000);
+  }, 0));
 }
 
 function getOrCreateBarberRow(
@@ -362,15 +364,17 @@ export function buildPayoutRows(
     >
   >();
 
+  const seenTransactions = new Set<string>();
+  const seenAdvances = new Set<string>();
   transactions.forEach((transaction) => {
     if (isVoidedTransaction(transaction)) return;
 
     const barberId = String(transaction.barberId || "").trim();
     const dateKey = String(transaction.dateKey || "").trim();
 
-    if (!barberId || !dateKey) {
-      return;
-    }
+    if (!barberId || !Number.isFinite(fromDateKey(dateKey).getTime())) throw new Error("พบข้อมูลช่างหรือวันที่ขายไม่ถูกต้อง");
+    if (transaction.id && seenTransactions.has(transaction.id)) throw new Error("พบเลขบิลซ้ำ กรุณาตรวจสอบข้อมูล");
+    if (transaction.id) seenTransactions.add(transaction.id);
 
     const barberRow = getOrCreateBarberRow(
       rowsByBarber,
@@ -381,8 +385,8 @@ export function buildPayoutRows(
 
     day.worked = true;
     day.transactionCount += 1;
-    day.commissionAmount += calculateTransactionCommission(transaction);
-    day.tipAmount += Number(transaction.tipAmount || 0);
+    day.commissionAmount = addMoney(day.commissionAmount, calculateTransactionCommission(transaction));
+    day.tipAmount = addMoney(day.tipAmount, baht(satang(transaction.tipAmount ?? 0)));
 
     if (transaction.branchName) {
       day.branches.add(transaction.branchName);
@@ -396,12 +400,11 @@ export function buildPayoutRows(
   });
 
   attendance.forEach((record) => {
+    if (record.attended === false) return;
     const barberId = String(record.barberId || "").trim();
     const dateKey = String(record.dateKey || "").trim();
 
-    if (!barberId || !dateKey) {
-      return;
-    }
+    if (!barberId || !Number.isFinite(fromDateKey(dateKey).getTime())) throw new Error("พบข้อมูลช่างหรือวันที่เข้างานไม่ถูกต้อง");
 
     const barberRow = getOrCreateBarberRow(
       rowsByBarber,
@@ -422,12 +425,12 @@ export function buildPayoutRows(
   const carryoverByBarber = new Map<string, number>();
   previousCarryovers.forEach((record) => {
     const barberId = String(record.barberId || "").trim();
-    const amount = Number(record.amount || 0);
-    if (!barberId || !Number.isFinite(amount) || amount <= 0) return;
+    const amount = baht(satang(record.amount));
+    if (!barberId || amount <= 0) return;
 
     carryoverByBarber.set(
       barberId,
-      Math.round(((carryoverByBarber.get(barberId) || 0) + amount) * 100) / 100,
+      addMoney(carryoverByBarber.get(barberId) || 0, amount),
     );
     getOrCreateBarberRow(rowsByBarber, barberId);
   });
@@ -436,10 +439,11 @@ export function buildPayoutRows(
     if (record.status === "cancelled" || record.status === "deducted") return;
     const barberId = String(record.barberId || "").trim();
     const dateKey = String(record.dateKey || "").trim();
-    if (!barberId) return;
-
-    const amt = Number(record.amount || 0);
-    if (!Number.isFinite(amt) || amt <= 0) return;
+    if (!barberId || !Number.isFinite(fromDateKey(dateKey).getTime())) throw new Error("พบข้อมูลช่างหรือวันที่เบิกไม่ถูกต้อง");
+    if (record.id && seenAdvances.has(record.id)) throw new Error("พบเลขรายการเบิกซ้ำ กรุณาตรวจสอบข้อมูล");
+    if (record.id) seenAdvances.add(record.id);
+    const amt = baht(satang(record.amount));
+    if (amt <= 0) throw new Error("พบยอดเบิกไม่ถูกต้อง กรุณาตรวจสอบข้อมูล");
 
     const barberRow = getOrCreateBarberRow(
       rowsByBarber,
@@ -462,9 +466,9 @@ export function buildPayoutRows(
     if (dateKey) {
       const day = getOrCreateDailyRow(barberRow, dateKey);
       if (isTipAdvance) {
-        day.tipAdvanceAmount = (day.tipAdvanceAmount || 0) + amt;
+        day.tipAdvanceAmount = addMoney(day.tipAdvanceAmount || 0, amt);
       } else {
-        day.advanceAmount += amt;
+        day.advanceAmount = addMoney(day.advanceAmount, amt);
       }
     }
   });
@@ -473,100 +477,69 @@ export function buildPayoutRows(
     .map((barberRow): PayoutRow => {
       const guaranteeBase = getGuaranteeBase(barberRow.barberId);
 
-      const tipAdvances = barberRow.advances.filter((a) => a.type === "tip");
-      const regularAdvances = barberRow.advances.filter((a) => a.type !== "tip");
-      const totalTipAdvanceFromList = tipAdvances.reduce((s, a) => s + a.amount, 0);
-      const totalRegularAdvanceFromList = regularAdvances.reduce((s, a) => s + a.amount, 0);
-
-      const dailyBreakdown = Array.from(barberRow.days.values())
-        .filter((day) => day.worked || day.advanceAmount > 0 || (day.tipAdvanceAmount || 0) > 0)
-        .map((day): PayoutDailyBreakdown => {
-          day.guaranteeAmount = day.worked
-            ? Math.max(0, guaranteeBase - day.commissionAmount)
-            : 0;
-
-          const rawTip = day.tipAmount;
-          const dayTipAdvance = day.tipAdvanceAmount || 0;
-          const dayNetTip = Math.max(0, rawTip - dayTipAdvance);
-          const dayExcessTipAdv = Math.max(0, dayTipAdvance - rawTip);
-          day.tipAmount = dayNetTip;
-          const effectiveDayAdvance = day.advanceAmount + dayExcessTipAdv;
-
-          day.totalAmount = Math.max(0, Math.round(
-            (day.commissionAmount + day.guaranteeAmount + dayNetTip - effectiveDayAdvance) * 100,
-          ) / 100);
-
-          const breakdownItem: PayoutDailyBreakdown = {
-            dateKey: day.dateKey,
-            worked: day.worked,
-            branches: Array.from(day.branches),
-            transactionCount: day.transactionCount,
-            commissionAmount: day.commissionAmount,
-            guaranteeAmount: day.guaranteeAmount,
-            tipAmount: dayNetTip,
-            advanceAmount: day.advanceAmount,
-            totalAmount: day.totalAmount,
-          };
-          if (rawTip > 0 && dayTipAdvance > 0) {
-            breakdownItem.grossTipAmount = rawTip;
-          }
-          if (dayTipAdvance > 0) {
-            breakdownItem.tipAdvanceAmount = dayTipAdvance;
-          }
-          return breakdownItem;
-        })
-        .sort((first, second) => first.dateKey.localeCompare(second.dateKey));
-
-      const totals = dailyBreakdown.reduce(
-        (result, day) => {
-          if (day.worked) result.workDays += 1;
-          result.transactionCount += day.transactionCount;
-          result.commissionAmount += day.commissionAmount;
-          result.guaranteeAmount += day.guaranteeAmount;
-          result.grossTipAmount += (day.grossTipAmount ?? day.tipAmount);
-          result.tipAdvanceAmount += (day.tipAdvanceAmount || 0);
-          result.advanceAmount += day.advanceAmount;
-          return result;
-        },
-        {
-          workDays: 0,
-          transactionCount: 0,
-          commissionAmount: 0,
-          guaranteeAmount: 0,
-          grossTipAmount: 0,
-          tipAdvanceAmount: 0,
-          advanceAmount: 0,
-        },
-      );
-
-      const totalTipAdvance = Math.max(totals.tipAdvanceAmount, totalTipAdvanceFromList);
-      const finalRegularAdvance = Math.max(totals.advanceAmount, totalRegularAdvanceFromList);
-
-      const grossTipAmount = totals.grossTipAmount;
-      const netTipAmount = Math.max(0, grossTipAmount - totalTipAdvance);
-      const excessTipAdvance = Math.max(0, totalTipAdvance - grossTipAmount);
-      const currentAdvanceAmount = finalRegularAdvance + excessTipAdvance;
-      const previousAdvanceCarryoverAmount = carryoverByBarber.get(barberRow.barberId) || 0;
-      const totalAdvanceDue = previousAdvanceCarryoverAmount + currentAdvanceAmount;
-
-      const grossAmount = totals.commissionAmount + totals.guaranteeAmount + netTipAmount;
-      const advanceAmount = Math.min(grossAmount, totalAdvanceDue);
-      const advanceCarryoverAmount = Math.max(0, totalAdvanceDue - advanceAmount);
-      const totalAmount = Math.max(0, Math.round((grossAmount - advanceAmount) * 100) / 100);
-
-      // The advance source date and the payout deduction date are different concepts.
-      // Re-allocate the amount actually deducted across worked days so the daily
-      // breakdown adds up to the row total and never shows a negative payout.
-      let remainingAdvanceDeduction = Math.round(advanceAmount * 100) / 100;
-      dailyBreakdown.forEach((day) => {
-        const dayGross = Math.round(
-          (day.commissionAmount + day.guaranteeAmount + day.tipAmount) * 100,
-        ) / 100;
-        const applied = Math.min(dayGross, remainingAdvanceDeduction);
-        day.advanceAmount = Math.round(applied * 100) / 100;
-        day.totalAmount = Math.round((dayGross - applied) * 100) / 100;
-        remainingAdvanceDeduction = Math.round((remainingAdvanceDeduction - applied) * 100) / 100;
+      const days = Array.from(barberRow.days.values())
+        .filter(day => day.worked || day.advanceAmount > 0 || (day.tipAdvanceAmount || 0) > 0)
+        .sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+      const daily = days.map(day => ({
+        day,
+        commission: satang(day.commissionAmount),
+        guarantee: day.worked ? Math.max(0, satang(guaranteeBase) - satang(day.commissionAmount)) : 0,
+        rawTip: satang(day.tipAmount),
+        tipWithdrawal: satang(day.tipAdvanceAmount || 0),
+        regularAdvance: satang(day.advanceAmount),
+        netTip: Math.max(0, satang(day.tipAmount) - satang(day.tipAdvanceAmount || 0)),
+      }));
+      const sum = (get: (d: typeof daily[number]) => number) => daily.reduce((total, d) => total + get(d), 0);
+      const grossTipCents = sum(d => d.rawTip);
+      const tipAdvanceCents = sum(d => d.tipWithdrawal);
+      const netTipCents = Math.max(0, grossTipCents - tipAdvanceCents);
+      // Match withdrawals against tips earned in the same payout period. First use
+      // same-day tips, then apply any unmatched withdrawal to other earning days.
+      // Source dates are retained; daily net payouts now reconcile to the period.
+      let unmatchedTip = sum(d => d.netTip) - netTipCents;
+      for (const d of daily) {
+        const applied = Math.min(d.netTip, unmatchedTip);
+        d.netTip -= applied;
+        unmatchedTip -= applied;
+      }
+      const commissionCents = sum(d => d.commission);
+      const guaranteeCents = sum(d => d.guarantee);
+      const currentAdvanceCents = sum(d => d.regularAdvance) + Math.max(0, tipAdvanceCents - grossTipCents);
+      const previousCarryCents = satang(carryoverByBarber.get(barberRow.barberId) || 0);
+      const totalAdvanceDue = currentAdvanceCents + previousCarryCents;
+      const grossCents = commissionCents + guaranteeCents + netTipCents;
+      const deductedCents = Math.min(grossCents, totalAdvanceDue);
+      let remaining = deductedCents;
+      const dailyBreakdown: PayoutDailyBreakdown[] = daily.map(d => {
+        const gross = d.commission + d.guarantee + d.netTip;
+        const applied = Math.min(gross, remaining);
+        remaining -= applied;
+        const item: PayoutDailyBreakdown = {
+          dateKey: d.day.dateKey, worked: d.day.worked, branches: Array.from(d.day.branches),
+          transactionCount: d.day.transactionCount, commissionAmount: baht(d.commission),
+          guaranteeAmount: baht(d.guarantee), tipAmount: baht(d.netTip),
+          advanceAmount: baht(applied), totalAmount: baht(gross - applied),
+        };
+        if (d.rawTip !== d.netTip || (d.rawTip > 0 && d.tipWithdrawal > 0)) item.grossTipAmount = baht(d.rawTip);
+        if (d.tipWithdrawal > 0) item.tipAdvanceAmount = baht(d.tipWithdrawal);
+        Object.assign(d.day, { commissionAmount: item.commissionAmount, guaranteeAmount: item.guaranteeAmount,
+          tipAmount: item.tipAmount, advanceAmount: item.advanceAmount, totalAmount: item.totalAmount });
+        return item;
       });
+      const totals = {
+        workDays: days.filter(d => d.worked).length,
+        transactionCount: days.reduce((n, d) => n + d.transactionCount, 0),
+        commissionAmount: baht(commissionCents), guaranteeAmount: baht(guaranteeCents),
+      };
+      const grossTipAmount = baht(grossTipCents);
+      const totalTipAdvance = baht(tipAdvanceCents);
+      const netTipAmount = baht(netTipCents);
+      const currentAdvanceAmount = baht(currentAdvanceCents);
+      const previousAdvanceCarryoverAmount = baht(previousCarryCents);
+      const grossAmount = baht(grossCents);
+      const advanceAmount = baht(deductedCents);
+      const advanceCarryoverAmount = baht(totalAdvanceDue - deductedCents);
+      const totalAmount = baht(grossCents - deductedCents);
 
       return {
         ...barberRow,
@@ -590,4 +563,73 @@ export function buildPayoutRows(
     .sort((first, second) =>
       String(first.barberName).localeCompare(String(second.barberName), "th"),
     );
+}
+
+/** A paid period is an immutable receipt, not a fresh payroll calculation. */
+export function usePaidPayoutSnapshots(
+  currentRows: readonly PayoutRow[],
+  paidRecords: ReadonlyMap<string, Record<string, unknown>>,
+): PayoutRow[] {
+  const result = new Map(currentRows.map(row => [row.barberId, row]));
+  for (const [barberId, record] of paidRecords) {
+    if (record.status && record.status !== "paid") continue;
+    let incomplete = false;
+    const amount = (key: string, source = record, fallback = 0) => {
+      if (source[key] === undefined || source[key] === null) { incomplete = true; return fallback; }
+      try { return baht(satang(source[key])); } catch { incomplete = true; return fallback; }
+    };
+    const optional = (key: string, fallback = 0) => record[key] == null ? fallback : amount(key);
+    const count = (key: string, source = record) => {
+      const value = source[key];
+      if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) { incomplete = true; return 0; }
+      return value;
+    };
+    const total = Number(record.totalAmount);
+    if (record.totalAmount == null || !Number.isFinite(total)) throw new Error("พบยอดจ่ายที่บันทึกไว้ไม่ถูกต้อง กรุณาตรวจสอบประวัติ");
+    if (total < 0) incomplete = true; // historical negative balance was debt, not cash paid
+    const totalAmount = baht(satang(Math.max(0, total)));
+    const commissionAmount = amount("commissionAmount"), guaranteeAmount = amount("guaranteeAmount");
+    const tipAmount = amount("tipAmount"), advanceAmount = amount("advanceAmount");
+    const dailyBreakdown: PayoutDailyBreakdown[] = [];
+    if (Array.isArray(record.dailyBreakdown)) {
+      for (const d of record.dailyBreakdown) {
+        if (!d || typeof d !== "object" || !Number.isFinite(fromDateKey(d.dateKey).getTime())) { incomplete = true; continue; }
+        const commission = amount("commissionAmount", d), guarantee = amount("guaranteeAmount", d);
+        const transactionCount = count("transactionCount", d);
+        const item: PayoutDailyBreakdown = {
+          dateKey: d.dateKey, worked: transactionCount > 0 || commission > 0 || guarantee > 0,
+          branches: Array.isArray(d.branches) ? d.branches.filter((b: unknown): b is string => typeof b === "string") : [],
+          transactionCount, commissionAmount: commission, guaranteeAmount: guarantee,
+          tipAmount: amount("tipAmount", d), advanceAmount: d.advanceAmount == null ? 0 : amount("advanceAmount", d),
+          totalAmount: amount("totalAmount", d),
+        };
+        if (d.grossTipAmount != null) item.grossTipAmount = amount("grossTipAmount", d);
+        if (d.tipAdvanceAmount != null) item.tipAdvanceAmount = amount("tipAdvanceAmount", d);
+        dailyBreakdown.push(item);
+      }
+    } else incomplete = true;
+    const monetaryFields = ["commissionAmount", "guaranteeAmount", "tipAmount", "advanceAmount", "totalAmount"] as const;
+    const summary = { commissionAmount, guaranteeAmount, tipAmount, advanceAmount, totalAmount };
+    if (monetaryFields.some(k => dailyBreakdown.reduce((n, d) => n + satang(d[k]), 0) !== satang(summary[k]))) incomplete = true;
+    const advances: PayoutAdvanceItem[] = Array.isArray(record.advanceDetails) ? record.advanceDetails
+      .filter(a => a && typeof a.id === "string" && Number.isFinite(fromDateKey(a.dateKey).getTime()))
+      .map(a => ({ id: a.id, dateKey: a.dateKey, amount: amount("amount", a), reason: typeof a.reason === "string" ? a.reason : "",
+        note: typeof a.note === "string" ? a.note : "", type: a.type === "tip" ? "tip" : "advance" })) : [];
+    const ids = (v: unknown) => Array.isArray(v) ? v.filter((i): i is string => typeof i === "string") : [];
+    const workDays = count("workDays"), transactionCount = count("transactionCount");
+    result.set(barberId, {
+      barberId, barberName: typeof record.barberName === "string" && record.barberName ? record.barberName : barberId,
+      days: new Map(dailyBreakdown.map(d => [d.dateKey, { ...d, branches: new Set(d.branches) }])),
+      transactionIds: ids(record.transactionIds), advanceIds: ids(record.advanceIds), advances,
+      workDays, transactionCount, ...summary,
+      grossTipAmount: optional("grossTipAmount", tipAmount), tipAdvanceAmount: optional("tipAdvanceAmount"),
+      grossAmount: optional("grossAmount", addMoney(addMoney(commissionAmount, guaranteeAmount), tipAmount)),
+      currentAdvanceAmount: optional("currentAdvanceAmount"), previousAdvanceCarryoverAmount: optional("previousAdvanceCarryoverAmount"),
+      advanceCarryoverAmount: optional("advanceCarryoverAmount", Math.max(0, -total)),
+      guaranteeBase: optional("guaranteeBase", getGuaranteeBase(barberId)),
+      dailyBreakdown: dailyBreakdown.sort((a, b) => a.dateKey.localeCompare(b.dateKey)),
+      snapshotIncomplete: incomplete,
+    });
+  }
+  return [...result.values()].sort((a, b) => a.barberName.localeCompare(b.barberName, "th"));
 }

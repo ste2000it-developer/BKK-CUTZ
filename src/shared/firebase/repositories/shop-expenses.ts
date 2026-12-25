@@ -1,6 +1,6 @@
 import {
   collection,
-  getDocs,
+  getDocsFromServer,
   query,
   where,
 } from "firebase/firestore";
@@ -85,17 +85,17 @@ export async function listShopExpensesByBranchAndDate(
     where("branchId", "==", branchId),
     where("dateKey", "==", dateKey),
   );
-  const snap = await getDocs(q);
+  const snap = await getDocsFromServer(q);
   return snap.docs
-    .map((docSnap) => ({ id: docSnap.id, ...docSnap.data() } as ShopExpenseRecord))
+    .map((docSnap) => ({ ...docSnap.data(), id: docSnap.id } as ShopExpenseRecord))
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 }
 
 export async function listShopExpensesByDate(dateKey: string): Promise<ShopExpenseRecord[]> {
   const q = query(collection(db, "shop_expenses"), where("dateKey", "==", dateKey));
-  const snap = await getDocs(q);
+  const snap = await getDocsFromServer(q);
   return snap.docs
-    .map((docSnap) => ({ id: docSnap.id, ...docSnap.data() } as ShopExpenseRecord))
+    .map((docSnap) => ({ ...docSnap.data(), id: docSnap.id } as ShopExpenseRecord))
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 }
 
@@ -108,16 +108,16 @@ export async function listShopExpensesByDateRange(
     where("dateKey", ">=", startDateKey),
     where("dateKey", "<=", endDateKey),
   );
-  const snap = await getDocs(q);
+  const snap = await getDocsFromServer(q);
   return snap.docs
-    .map((docSnap) => ({ id: docSnap.id, ...docSnap.data() } as ShopExpenseRecord))
+    .map((docSnap) => ({ ...docSnap.data(), id: docSnap.id } as ShopExpenseRecord))
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 }
 
 export async function listAllShopExpenses(): Promise<ShopExpenseRecord[]> {
-  const snap = await getDocs(collection(db, "shop_expenses"));
+  const snap = await getDocsFromServer(collection(db, "shop_expenses"));
   return snap.docs
-    .map((docSnap) => ({ id: docSnap.id, ...docSnap.data() } as ShopExpenseRecord))
+    .map((docSnap) => ({ ...docSnap.data(), id: docSnap.id } as ShopExpenseRecord))
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 }
 

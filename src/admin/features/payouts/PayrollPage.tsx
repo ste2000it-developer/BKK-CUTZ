@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AppSelect } from "../../components/AppSelect";
 import {
   buildPayoutRows,
+  usePaidPayoutSnapshots,
   createPayoutWriteData,
   fromDateKey,
   getPayoutCycle,
@@ -72,12 +73,13 @@ function availableCycles(sources: Awaited<ReturnType<typeof listPayoutCycleSourc
 function matchesSnapshot(before: PayoutRow, after: PayoutRow) {
   const values: Array<keyof PayoutRow> = [
     "workDays", "transactionCount", "commissionAmount", "guaranteeAmount",
-    "tipAmount", "tipAdvanceAmount", "currentAdvanceAmount", "previousAdvanceCarryoverAmount",
+    "tipAmount", "grossTipAmount", "tipAdvanceAmount", "currentAdvanceAmount", "previousAdvanceCarryoverAmount",
     "advanceAmount", "advanceCarryoverAmount", "totalAmount",
   ];
   if (values.some((key) => (before[key] || 0) !== (after[key] || 0))) return false;
   if ([...before.transactionIds].sort().join("|") !== [...after.transactionIds].sort().join("|")) return false;
   if ([...before.advanceIds].sort().join("|") !== [...after.advanceIds].sort().join("|")) return false;
+  if (JSON.stringify(before.dailyBreakdown) !== JSON.stringify(after.dailyBreakdown)) return false;
   return true;
 }
 
@@ -127,9 +129,12 @@ export function PayrollPage({ admin }: { admin: AdminIdentity }) {
         if (record.barberId) paid.set(record.barberId, record);
       });
       setPaidRecords(paid);
-      setRows(buildPayoutRows(
-        data.transactions, data.attendance, data.advances, data.previousCarryovers,
-      ));
+      setRows(usePaidPayoutSnapshots(buildPayoutRows(
+        data.transactions.filter(row => !paid.has(String(row.barberId))),
+        data.attendance.filter(row => !paid.has(String(row.barberId))),
+        data.advances.filter(row => !paid.has(row.barberId)),
+        data.previousCarryovers.filter(row => !paid.has(row.barberId)),
+      ), paid));
     } catch (issue) {
       if (token !== requestId.current) return;
       console.error("Load payroll cycle failed:", issue);
@@ -251,7 +256,8 @@ export function PayrollPage({ admin }: { admin: AdminIdentity }) {
         throw new PayoutAlreadyExistsError();
       }
       const freshRow = buildPayoutRows(
-        fresh.transactions, fresh.attendance, fresh.advances, fresh.previousCarryovers,
+        fresh.transactions.filter(item => item.barberId === row.barberId), fresh.attendance.filter(item => item.barberId === row.barberId),
+        fresh.advances.filter(item => item.barberId === row.barberId), fresh.previousCarryovers.filter(item => item.barberId === row.barberId),
       ).find((item) => item.barberId === row.barberId);
       if (!freshRow || !matchesSnapshot(row, freshRow)) {
         setModalMode(null);
@@ -262,9 +268,9 @@ export function PayrollPage({ admin }: { admin: AdminIdentity }) {
       const payoutId = targetCycle.payoutDateKey + "_" + row.barberId;
       const saved = createPayoutWriteData(targetCycle, freshRow, admin);
       await savePayoutRecord(payoutId, saved);
-      setPaidRecords((previous) => new Map(previous).set(row.barberId, {
-        id: payoutId, ...saved, paidAt: new Date(),
-      }));
+      const record = { id: payoutId, ...saved, paidAt: new Date() };
+      setPaidRecords((previous) => new Map(previous).set(row.barberId, record));
+      setRows(previous => usePaidPayoutSnapshots(previous, new Map([[row.barberId, record]])));
       setModalMode("details");
       setMessage("บันทึกว่าจ่ายเงินให้ " + row.barberName + " แล้วเรียบร้อย");
     } catch (issue) {
@@ -482,8 +488,8 @@ export function PayrollPage({ admin }: { admin: AdminIdentity }) {
                   <i aria-hidden="true" />{selectedPaid ? "จ่ายแล้ว" : "รอจ่าย"}
                 </span>
               </div>
-              {selectedPaid && Math.abs(selectedAmount - selected.totalAmount) > .001 && (
-                <p className="pay-slip-difference" role="status">ยอดตามบันทึกจ่ายคือ {money(selectedAmount)} ส่วนยอดคำนวณจากข้อมูลปัจจุบันคือ {money(selected.totalAmount)} กรุณาตรวจสอบความต่าง</p>
+              {selectedPaid && selected.snapshotIncomplete && (
+                <p className="pay-slip-difference" role="status">บันทึกจ่ายเดิมมีรายละเอียดไม่ครบหรือยอดรายวันไม่ตรงกับยอดที่บันทึก กรุณาตรวจสอบประวัติเดิม ระบบไม่คำนวณทับยอดจ่าย</p>
               )}
               <section className="pay-slip-section">
                 <h4>ที่มาของเงิน</h4>

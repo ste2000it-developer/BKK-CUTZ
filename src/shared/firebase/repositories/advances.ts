@@ -1,6 +1,6 @@
 import {
   collection,
-  getDocs,
+  getDocsFromServer,
   query,
   where,
 } from "firebase/firestore";
@@ -104,17 +104,17 @@ export async function listBarberAdvances(
     q = collection(db, "barber_advances");
   }
 
-  const snap = await getDocs(q);
+  const snap = await getDocsFromServer(q);
   return snap.docs
-    .map((docSnap) => ({ id: docSnap.id, ...docSnap.data() } as BarberAdvanceRecord))
+    .map((docSnap) => ({ ...docSnap.data(), id: docSnap.id } as BarberAdvanceRecord))
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 }
 
 export async function listBarberAdvancesByBarber(barberId: string): Promise<BarberAdvanceRecord[]> {
   const q = query(collection(db, "barber_advances"), where("barberId", "==", barberId));
-  const snap = await getDocs(q);
+  const snap = await getDocsFromServer(q);
   return snap.docs
-    .map((docSnap) => ({ id: docSnap.id, ...docSnap.data() } as BarberAdvanceRecord))
+    .map((docSnap) => ({ ...docSnap.data(), id: docSnap.id } as BarberAdvanceRecord))
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 }
 

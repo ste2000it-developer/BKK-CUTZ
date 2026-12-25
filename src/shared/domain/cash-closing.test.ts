@@ -60,3 +60,8 @@ describe("daily cash closing", () => {
     expect(() => calculateCashClosing("b", "2026-02-30", [], [], [])).toThrow();
   });
 });
+
+it("matches the recorded receipt total even for legacy cash sales with tips and no grandTotal", () => {
+  const row = { ...sale, grandTotal: undefined, serviceTotal: 100.01, total: 999, tipAmount: 5.02 };
+  expect(calculateCashClosing("b", scope.dateKey, [row], [], []).cashSales).toBe(105.03);
+});

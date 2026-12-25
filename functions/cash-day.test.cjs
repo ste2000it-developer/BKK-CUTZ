@@ -143,3 +143,8 @@ test("owner advance and status-only settlement do not alter closed till totals",
   assert.equal(f.docs.get("daily_closings/"+dayId).cashTipWithdrawals,10);
   await reject(f.mutate({action:"saveAdvance",record:advance({status:"cancelled"})},"admin"),"failed-precondition");
 });
+
+test("cash closing and report use the same legacy gross receipt fallback", () => {
+  const row = sale({ grandTotal: undefined, serviceTotal:100.01, total:999, tipAmount:5.02 });
+  assert.equal(summarize(branchId,dateKey,[row],[],[]).cashSales,105.03);
+});
