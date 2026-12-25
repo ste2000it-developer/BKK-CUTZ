@@ -22,7 +22,7 @@ jobs:
       - run: npm run typecheck
       - run: npm test -- --run
       - run: node --check functions/index.js
-      - run: node --test functions/pos-sale.test.cjs
+      - run: node --test functions/pos-sale.test.cjs functions/cash-day.test.cjs
 
   security-rules:
     runs-on: ubuntu-latest
@@ -42,4 +42,4 @@ jobs:
       - run: npm install --no-save --package-lock=false @firebase/rules-unit-testing@5
       - run: npm ci --prefix functions --no-audit --no-fund
       - name: Run Security Rules and server transactions against a demo project only
-        run: npx --yes firebase-tools@14 emulators:exec --only firestore --project demo-bkk-cutz-security "node --test --test-concurrency=1 security/firestore-rules-check.mjs functions/pos-sale.integration.cjs"
+        run: npx --yes firebase-tools@14 emulators:exec --only firestore --project demo-bkk-cutz-security "node --test --test-concurrency=1 security/firestore-rules-check.mjs functions/pos-sale.integration.cjs functions/cash-day.integration.cjs"

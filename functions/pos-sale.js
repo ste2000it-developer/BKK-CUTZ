@@ -1,5 +1,6 @@
 "use strict";
 const { createHash } = require("node:crypto");
+const { readDay, requireOpen, touchDay } = require("./cash-day");
 
 const MAX_SERVICES = 50;
 const BILL_KEYS = ["id", "branchId", "branchName", "serviceGroup", "barberId", "barberName", "services",
@@ -127,8 +128,8 @@ async function recordPosSale({ uid, data, db, now = () => new Date(), serverTime
     }
     if (data.dateKey !== bangkokDate(now())) fail("failed-precondition", "วันที่บิลไม่ตรงกับวันทำการปัจจุบัน");
     if (branch.serviceGroup !== data.serviceGroup || (branch.name || data.branchId) !== data.branchName) changed();
-    if (await tx.get("daily_closings", data.branchId + "_" + data.dateKey))
-      fail("failed-precondition", "สาขาปิดยอดของวันนี้แล้ว");
+    const day = await readDay(tx, data.branchId, data.dateKey);
+    requireOpen(day);
     const barber = await tx.get("barbers", data.barberId);
     const presence = await tx.get("barber_presence", data.barberId);
     if (!barber || barber.active !== true || !presence || presence.active !== true ||
@@ -146,6 +147,8 @@ async function recordPosSale({ uid, data, db, now = () => new Date(), serverTime
         cents(data.total) !== cents(serviceTotal) || cents(data.serviceTotal) !== cents(serviceTotal) ||
         cents(data.grandTotal) !== cents(grandTotal)) changed();
     if (data.paymentMethod === "scan") await verifySlip(data);
+    if (data.dateKey !== bangkokDate(now())) fail("failed-precondition", "วันที่บิลไม่ตรงกับวันทำการปัจจุบัน");
+    touchDay(tx, day, serverTimestamp);
     tx.create("transactions", data.id, {
       ...data, services, serviceTotal, total: serviceTotal, grandTotal,
       createdAtServer: serverTimestamp(), checkoutRequestHash: hash, checkoutUid: uid,

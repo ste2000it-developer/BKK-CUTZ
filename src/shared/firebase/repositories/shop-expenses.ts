@@ -1,13 +1,11 @@
 import {
   collection,
-  deleteDoc,
-  doc,
   getDocs,
   query,
-  setDoc,
   where,
 } from "firebase/firestore";
 import { db } from "../client";
+import { callCashMutation } from "./cash-actions";
 import { localDateKey } from "../../domain/pos-attendance";
 
 export type ShopExpenseRecord = {
@@ -74,7 +72,7 @@ export async function saveShopExpense(input: SaveShopExpenseInput): Promise<Shop
     source: input.source || "pos",
   };
 
-  await setDoc(doc(db, "shop_expenses", id), record);
+  await callCashMutation({ action: "saveExpense", record });
   return record;
 }
 
@@ -124,5 +122,5 @@ export async function listAllShopExpenses(): Promise<ShopExpenseRecord[]> {
 }
 
 export async function deleteShopExpense(id: string): Promise<void> {
-  await deleteDoc(doc(db, "shop_expenses", id));
+  await callCashMutation({ action: "deleteExpense", id });
 }

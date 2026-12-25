@@ -24,6 +24,7 @@ function fixture() {
       const writes = [];
       const value = await fn({
         get: async (c, id) => docs.get(c + "/" + id),
+        set(c, id, data) { writes.push([c + "/" + id, structuredClone(data)]); },
         create(c, id, data) {
           const key = c + "/" + id;
           assert.ok(!docs.has(key)); writes.push([key, structuredClone(data)]);

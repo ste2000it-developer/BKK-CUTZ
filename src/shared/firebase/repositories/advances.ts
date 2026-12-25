@@ -1,13 +1,11 @@
 import {
   collection,
-  deleteDoc,
-  doc,
   getDocs,
   query,
-  setDoc,
   where,
 } from "firebase/firestore";
 import { db } from "../client";
+import { callCashMutation } from "./cash-actions";
 import { localDateKey } from "../../domain/pos-attendance";
 
 export type BarberAdvanceType = "advance" | "tip";
@@ -85,7 +83,7 @@ export async function saveBarberAdvance(input: SaveBarberAdvanceInput): Promise<
     source: input.source || "admin",
   };
 
-  await setDoc(doc(db, "barber_advances", id), record);
+  await callCashMutation({ action: "saveAdvance", record });
   return record;
 }
 
@@ -121,5 +119,5 @@ export async function listBarberAdvancesByBarber(barberId: string): Promise<Barb
 }
 
 export async function deleteBarberAdvance(id: string): Promise<void> {
-  await deleteDoc(doc(db, "barber_advances", id));
+  await callCashMutation({ action: "deleteAdvance", id });
 }

@@ -190,7 +190,7 @@ test("new sales cannot use a forged date, branch, or inactive barber", async () 
     await assertFails(setDoc(doc(as("branch-one"), "transactions", id), { ...sale("one", id), ...patch }));
   }
 });
-test("valid cash closing and notification and checkout commit together", async () => {
+test("even a valid-looking closing batch cannot bypass the server transaction", async () => {
   const db = as("branch-one");
   const row = closing();
   const batch = writeBatch(db);
@@ -209,7 +209,7 @@ test("valid cash closing and notification and checkout commit together", async (
     dateKey: businessDate, attended: true, active: false, checkOutAt: serverTimestamp(),
     updatedAt: serverTimestamp(), checkOutReason: "store_closed",
   }, { merge: true });
-  await assertSucceeds(batch.commit());
+  await assertFails(batch.commit());
 });
 test("invalid closing totals and mismatched document IDs are rejected", async () => {
   const db = as("branch-one");
@@ -224,18 +224,17 @@ test("admin cannot silently rewrite or delete a completed closing", async () => 
   await assertFails(updateDoc(ref, { actualCash: 0 }));
   await assertFails(deleteDoc(ref));
 });
-test("valid POS expense and tip withdrawal work before close", async () => {
-  const db = as("branch-one");
-  await assertSucceeds(setDoc(doc(db, "shop_expenses", "expense"), expense()));
-  await assertSucceeds(setDoc(doc(db, "barber_advances", "tip"), tip()));
+test("POS and admin cannot bypass the guarded cash mutation callable", async () => {
+  for (const db of [as("branch-one"), as("admin"), guest()]) {
+    await assertFails(setDoc(doc(db, "shop_expenses", "expense"), expense()));
+    await assertFails(setDoc(doc(db, "barber_advances", "tip"), tip()));
+  }
 });
 test("POS expense cannot use an invalid amount", async () => {
   await assertFails(setDoc(doc(as("branch-one"), "shop_expenses", "expense"), { ...expense(), amount: -1 }));
 });
-test("valid void works before close without altering the sale", async () => {
-  const db = as("branch-one");
-  await assertSucceeds(updateDoc(doc(db, "transactions", "sale-one"), voidFields()));
-  await assertFails(updateDoc(doc(db, "transactions", "sale-one"), voidFields()));
+test("valid-looking void cannot bypass the guarded callable", async () => {
+  for (const db of [as("branch-one"), as("admin")]) await assertFails(updateDoc(doc(db, "transactions", "sale-one"), voidFields()));
 });
 test("after close no new sale, void, expense or tip can change the POS totals", async () => {
   await closeFixtureDay();
@@ -244,4 +243,29 @@ test("after close no new sale, void, expense or tip can change the POS totals", 
   await assertFails(updateDoc(doc(db, "transactions", "sale-one"), voidFields()));
   await assertFails(setDoc(doc(db, "shop_expenses", "expense"), expense()));
   await assertFails(setDoc(doc(db, "barber_advances", "tip"), tip()));
+});
+
+test("admin and branches cannot modify lock or append-only audit records directly", async () => {
+  await env.withSecurityRulesDisabled(async context => {
+    const db = context.firestore();
+    await setDoc(doc(db, "cash_day_guards", "one_" + businessDate), { branchId: "one", dateKey: businessDate, version: 1 });
+    await setDoc(doc(db, "cash_mutation_audit", "audit"), { uid: "branch-one", action: "saveExpense" });
+    await setDoc(doc(db, "shop_expenses", "expense"), expense());
+    await setDoc(doc(db, "barber_advances", "tip"), tip());
+  });
+  for (const db of [as("admin"), as("branch-one"), as("branch-two"), guest()]) {
+    const guard = doc(db, "cash_day_guards", "one_" + businessDate);
+    await assertFails(getDoc(guard)); await assertFails(updateDoc(guard, { version: 2 })); await assertFails(deleteDoc(guard));
+    await assertFails(setDoc(doc(db, "cash_day_guards", "other"), { version: 1 }));
+    const audit = doc(db, "cash_mutation_audit", "audit");
+    await assertFails(updateDoc(audit, { action: "changed" })); await assertFails(deleteDoc(audit));
+    await assertFails(setDoc(doc(db, "cash_mutation_audit", "forged"), { action: "fake" }));
+    await assertFails(updateDoc(doc(db, "shop_expenses", "expense"), { amount: 0 }));
+    await assertFails(deleteDoc(doc(db, "shop_expenses", "expense")));
+    await assertFails(updateDoc(doc(db, "barber_advances", "tip"), { amount: 0 }));
+    await assertFails(deleteDoc(doc(db, "barber_advances", "tip")));
+  }
+  await assertSucceeds(getDoc(doc(as("admin"), "cash_mutation_audit", "audit")));
+  await assertFails(getDoc(doc(as("branch-one"), "cash_mutation_audit", "audit")));
+  await assertFails(getDoc(doc(guest(), "cash_mutation_audit", "audit")));
 });

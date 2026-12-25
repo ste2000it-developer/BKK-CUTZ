@@ -1,9 +1,11 @@
 rules_version = '2';
 
-// Phase 1 financial-boundary hardening (prototype; review before deployment).
+// Phase 4 financial-boundary hardening (prototype; review before deployment).
 // Existing user roles are stored in users/{uid}; branch accounts also require an active branches/{branchId}.
 // New POS sales use the existing PosTransaction snapshot + createdAtServer (server timestamp).
-// Sales have bounded selected-service maps; signed discount lines remain valid, but totals must agree.
+// Trusted server validates sale line items and all till mutations. cash_day_guards/{branchId}_{dateKey}
+// contains branchId, dateKey, integer version and updatedAt; server-only transactional coordination.
+// cash_mutation_audit/{id} contains immutable actor/action/record and before+after snapshots; admin-only read.
 // daily_closings/{branchId}_{dateKey} contains a single immutable cash summary and closing actor.
 // Existing attendance, admin and legacy device contracts remain intact pending their separate migration.
 
@@ -108,44 +110,6 @@ service cloud.firestore {
         && presence.barberName == barberName;
     }
 
-    function validClosing(data, id) {
-      return data.keys().hasAll(["id", "branchId", "branchName", "businessDate", "dateKey", "cashSales", "shopExpenses",
-          "cashTipWithdrawals", "expectedCash", "actualCash", "difference", "cashClosingVersion", "closedByBarberId", "closedByBarberName", "closedAt", "closedBarberCount"])
-        && data.keys().hasOnly(["id", "branchId", "branchName", "businessDate", "dateKey", "cashSales", "shopExpenses",
-          "cashTipWithdrawals", "expectedCash", "actualCash", "difference", "cashClosingVersion", "closedByBarberId", "closedByBarberName", "closedAt", "closedBarberCount"])
-        && validId(data.branchId) && data.id == id && id == data.branchId + "_" + data.dateKey
-        && currentBusinessDate(data.dateKey) && data.businessDate == data.dateKey
-        && textLength(data.branchName, 1, 256) && validId(data.closedByBarberId)
-        && textLength(data.closedByBarberName, 1, 256) && data.closedAt == request.time
-        && data.cashClosingVersion == 1 && data.closedBarberCount is int
-        && data.closedBarberCount >= 1 && data.closedBarberCount <= 200
-        && money(data.cashSales) && money(data.shopExpenses) && money(data.cashTipWithdrawals)
-        && money(data.actualCash) && signedMoney(data.expectedCash) && signedMoney(data.difference)
-        && sameMoney(data.expectedCash, data.cashSales - data.shopExpenses - data.cashTipWithdrawals)
-        && sameMoney(data.difference, data.actualCash - data.expectedCash);
-    }
-
-    function validPosExpense(data, id) {
-      return data.keys().hasAll(["id", "branchId", "branchName", "barberId", "barberName", "amount", "reason", "note", "dateKey", "createdAt", "source"])
-        && data.keys().hasOnly(["id", "branchId", "branchName", "barberId", "barberName", "amount", "reason", "note", "dateKey", "createdAt", "source"])
-        && data.id == id && validId(id) && validId(data.branchId) && textLength(data.branchName, 1, 256)
-        && textLength(data.barberId, 0, 256) && textLength(data.barberName, 1, 256)
-        && money(data.amount) && data.amount > 0 && textLength(data.reason, 1, 500) && textLength(data.note, 0, 1000)
-        && data.source == "pos" && currentBusinessDate(data.dateKey) && validIsoDateTime(data.createdAt);
-    }
-
-    function validPosTip(data, id) {
-      return data.keys().hasAll(["id", "branchId", "branchName", "barberId", "barberName", "amount", "reason", "note", "dateKey", "createdAt", "source", "type", "status", "createdByUid", "createdByEmail"])
-        && data.keys().hasOnly(["id", "branchId", "branchName", "barberId", "barberName", "amount", "reason", "note", "dateKey", "createdAt", "source", "type", "status", "createdByUid", "createdByEmail"])
-        && data.id == id && validId(id) && validId(data.branchId) && textLength(data.branchName, 1, 256)
-        && validId(data.barberId) && textLength(data.barberName, 1, 256)
-        && money(data.amount) && data.amount > 0 && textLength(data.reason, 0, 500) && textLength(data.note, 0, 1000)
-        && data.source == "pos" && data.type == "tip" && data.status == "active"
-        && (data.createdByUid == "" || data.createdByUid == request.auth.uid)
-        && textLength(data.createdByEmail, 0, 320)
-        && currentBusinessDate(data.dateKey) && validIsoDateTime(data.createdAt);
-    }
-
     match /users/{userId} {
       allow read: if signedIn()
         && (
@@ -233,30 +197,9 @@ service cloud.firestore {
           && n.createdAt == request.time && n.read == false
           && n.message == n.barberName + " เข้างานแล้ว";
       }
-      function validStoreClosing() {
-        let n = request.resource.data;
-        let closingPath = /databases/$(database)/documents/daily_closings/$(n.closingId);
-        let c = getAfter(closingPath).data;
-        return n.keys().hasAll(["id", "type", "barberId", "barberName", "branchId", "branchName", "closingId", "eventAt", "createdAt", "read", "message"])
-          && n.keys().hasOnly(["id", "type", "barberId", "barberName", "branchId", "branchName", "closingId", "eventAt", "createdAt", "read", "message"])
-          && n.type == "store_closed"
-          && n.id == notificationId
-          && notificationId == "store-closed_" + n.closingId
-          && n.closingId == n.branchId + "_" + c.dateKey
-          && !exists(closingPath)
-          && c.id == n.closingId && c.cashClosingVersion == 1
-          && c.closedByBarberId == n.barberId && c.closedByBarberName == n.barberName
-          && c.branchId == n.branchId && c.branchName == n.branchName
-          && n.barberId is string && n.barberName is string
-          && n.branchId is string && n.branchName is string
-          && n.eventAt == c.closedAt && n.eventAt == request.time
-          && n.createdAt == request.time && n.read == false
-          && n.message == n.barberName + " ปิดร้านแล้ว";
-      }
       allow read: if isAdmin();
       allow create: if (isAdmin() || (isBranch() && request.resource.data.branchId == myBranchId()))
-        && ((request.resource.data.type == "attendance_checkin" && validCheckIn())
-          || (request.resource.data.type == "store_closed" && validStoreClosing()));
+        && request.resource.data.type == "attendance_checkin" && validCheckIn();
       allow update: if isAdmin()
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["read"])
         && request.resource.data.read == true;
@@ -301,10 +244,8 @@ service cloud.firestore {
           && resource.data.branchId == myBranchId()
         );
 
-      allow create: if validClosing(request.resource.data, closingId)
-        && (isAdmin() || (isBranch() && request.resource.data.branchId == myBranchId()
-          && activeBarberAtBranch(request.resource.data.closedByBarberId, myBranchId(),
-            request.resource.data.dateKey, request.resource.data.closedByBarberName)));
+      // Server closes the day atomically with the actual till ledger and attendance.
+      allow create: if false;
 
       // No client (including an admin) can silently rewrite or erase a submitted close.
       // A future audited correction workflow must append a separate record.
@@ -321,33 +262,8 @@ service cloud.firestore {
           && resource.data.branchId == myBranchId()
         );
 
-      // POS may only turn its own branch transaction into a voided record.
-      // Original sale fields are immutable and the record is never hard-deleted.
-      allow update: if isBranch()
-        && resource.data.branchId == myBranchId()
-        && request.resource.data.branchId == resource.data.branchId
-        && currentBusinessDate(resource.data.dateKey)
-        && dayIsOpen(myBranchId(), resource.data.dateKey)
-        && (!("status" in resource.data) || !(resource.data.status in ["voided", "cancelled"]))
-        && !("voidedAt" in resource.data)
-        && request.resource.data.status == "voided"
-        && request.resource.data.voidedByUid == request.auth.uid
-        && textLength(request.resource.data.voidReason, 1, 200)
-        && textLength(request.resource.data.voidedByEmail, 0, 320)
-        && validId(request.resource.data.voidedByBarberId)
-        && textLength(request.resource.data.voidedByBarberName, 1, 256)
-        && activeBarberAtBranch(request.resource.data.voidedByBarberId, myBranchId(), resource.data.dateKey,
-          request.resource.data.voidedByBarberName)
-        && request.resource.data.voidedAt == request.time
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          "status",
-          "voidReason",
-          "voidedAt",
-          "voidedByUid",
-          "voidedByEmail",
-          "voidedByBarberId",
-          "voidedByBarberName"
-        ]);
+      // Void via mutateCash only; original sale remains immutable.
+      allow update: if false;
 
       allow delete: if false;
     }
@@ -367,14 +283,8 @@ service cloud.firestore {
           && resource.data.branchId == myBranchId()
         );
 
-      allow create: if (
-          isBranch()
-          && request.resource.data.branchId == myBranchId()
-          && validPosExpense(request.resource.data, expenseId)
-          && dayIsOpen(myBranchId(), request.resource.data.dateKey)
-        ) || isAdmin();
-
-      allow update, delete: if isAdmin();
+      // All expense mutations use the guarded callable.
+      allow create, update, delete: if false;
     }
 
     // Admin จัดการเบิกล่วงหน้า / POS สร้างได้เฉพาะเบิกทิปของสาขาตัวเอง
@@ -385,15 +295,17 @@ service cloud.firestore {
           && resource.data.branchId == myBranchId()
         );
 
-      allow create: if (
-          isBranch()
-          && request.resource.data.branchId == myBranchId()
-          && validPosTip(request.resource.data, advanceId)
-          && activeBarberAtBranch(request.resource.data.barberId, myBranchId(), request.resource.data.dateKey, request.resource.data.barberName)
-          && dayIsOpen(myBranchId(), request.resource.data.dateKey)
-        ) || isAdmin();
+      // All advance/tip mutations use the guarded callable; non-till items are not locked to closing.
+      allow create, update, delete: if false;
+    }
 
-      allow update, delete: if isAdmin();
+    // Never expose the lock or permit an untrusted client to modify financial audit history.
+    match /cash_day_guards/{dayId} {
+      allow read, write: if false;
+    }
+    match /cash_mutation_audit/{auditId} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
     }
 
     match /reader_scans/{scanDocumentId} {

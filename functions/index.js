@@ -5,6 +5,9 @@ const { getMessaging } = require("firebase-admin/messaging");
 const { getStorage } = require("firebase-admin/storage");
 const { recordPosSale, validateSlipMetadata, SaleError } = require("./pos-sale");
 const { createSaleStore } = require("./pos-sale-firestore");
+const { CashDayError } = require("./cash-day");
+const { closeStore } = require("./cash-closing");
+const { mutateCash } = require("./cash-mutations");
 
 initializeApp();
 const db = getFirestore();
@@ -179,8 +182,27 @@ exports.recordPosSale = onCall({ region: "asia-southeast1" }, async (request) =>
       },
     });
   } catch (error) {
-    if (error instanceof SaleError) throw new HttpsError(error.code, error.message);
+    if (error instanceof SaleError || error instanceof CashDayError) throw new HttpsError(error.code, error.message);
     console.error("recordPosSale failed", error);
     throw new HttpsError("internal", "ไม่สามารถบันทึกการขายได้ กรุณาลองใหม่ด้วยบิลเดิม");
   }
 });
+
+
+function cashCallable(operation) {
+  return onCall({ region: "asia-southeast1" }, async (request) => {
+    try {
+      return await operation({
+        uid: request.auth?.uid, email: request.auth?.token?.email, data: request.data,
+        db: createSaleStore(db), serverTimestamp: () => FieldValue.serverTimestamp(),
+      });
+    } catch (error) {
+      if (error instanceof CashDayError) throw new HttpsError(error.code, error.message);
+      console.error("cash operation failed", error);
+      throw new HttpsError("internal", "ไม่สามารถบันทึกรายการได้ กรุณาตรวจสอบก่อนลองใหม่");
+    }
+  });
+}
+
+exports.closeStore = cashCallable(closeStore);
+exports.mutateCash = cashCallable(mutateCash);

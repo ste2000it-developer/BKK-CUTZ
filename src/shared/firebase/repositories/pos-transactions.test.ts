@@ -34,15 +34,10 @@ it("sends unchanged receipt snapshot through trusted callable and never writes a
   await expect(savePosTransaction(tx)).rejects.toThrow("Server rejected bill");
   expect(mock.setDoc).not.toHaveBeenCalled();
 });
-it("voids a transaction without deleting the original record and stores audit fields", async () => {
+it("voids via the guarded callable, never directly changing the original record", async () => {
+  mock.recordSale.mockResolvedValueOnce({ data: { id: "tx", alreadySaved: false } });
   await voidPosTransaction("tx", { barberId: "barber01", barberName: "ช่างนพ", reason: "กดรายการผิด" });
-  expect(mock.updateDoc).toHaveBeenCalledWith("transactions/tx", {
-    status: "voided",
-    voidReason: "กดรายการผิด",
-    voidedAt: "SERVER_TIME",
-    voidedByUid: "branch-user",
-    voidedByEmail: "branch@example.com",
-    voidedByBarberId: "barber01",
-    voidedByBarberName: "ช่างนพ",
-  });
+  expect(mock.httpsCallable).toHaveBeenCalledWith("FUNCTIONS", "mutateCash");
+  expect(mock.recordSale).toHaveBeenCalledWith({ action: "voidSale", id: "tx", barberId: "barber01", barberName: "ช่างนพ", reason: "กดรายการผิด" });
+  expect(mock.updateDoc).not.toHaveBeenCalled();
 });

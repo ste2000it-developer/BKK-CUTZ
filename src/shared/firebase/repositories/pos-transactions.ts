@@ -1,6 +1,7 @@
-import { collection, doc, getDocs, query, serverTimestamp, updateDoc, where } from "firebase/firestore";
+import { collection, getDocs, query, where } from "firebase/firestore";
 import { getFunctions, httpsCallable } from "firebase/functions";
 import { app, auth, db } from "../client";
+import { callCashMutation } from "./cash-actions";
 import type { PosTransaction } from "../../domain/pos-payment";
 import type { TransactionHistoryRecord } from "./transactions";
 
@@ -29,15 +30,7 @@ export async function voidPosTransaction(
   const user = auth.currentUser;
   if (!user) throw new Error("กรุณาเข้าสู่ระบบใหม่ก่อนยกเลิกรายการ");
 
-  await updateDoc(doc(db, "transactions", id), {
-    status: "voided",
-    voidReason: reason,
-    voidedAt: serverTimestamp(),
-    voidedByUid: user.uid,
-    voidedByEmail: user.email || "",
-    voidedByBarberId: input.barberId,
-    voidedByBarberName: input.barberName,
-  });
+  await callCashMutation({ action: "voidSale", id, reason, barberId: input.barberId, barberName: input.barberName });
 }
 
 export async function listPosTransactions(branchId: string, dateKey: string): Promise<TransactionHistoryRecord[]> {

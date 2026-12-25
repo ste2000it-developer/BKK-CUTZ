@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 
-// These unit tests exercise validation/pure helpers only. Never initialize live Firebase.
+// All callable requests are mocked; never initialize live Firebase.
+const mock = vi.hoisted(() => ({ mutate: vi.fn(async (_input: unknown) => {}) }));
 vi.mock("../client", () => ({ db: {} }));
-import { createAdvanceId, saveBarberAdvance } from "./advances";
+vi.mock("./cash-actions", () => ({ callCashMutation: mock.mutate }));
+import { createAdvanceId, saveBarberAdvance, deleteBarberAdvance } from "./advances";
 
 describe("advances repository", () => {
   it("validates input fields correctly", async () => {
@@ -25,4 +27,12 @@ describe("advances repository", () => {
     const id = createAdvanceId();
     expect(id).toMatch(/^adv_/);
   });
+});
+
+it("routes save and deletion through the guarded callable", async () => {
+  const input = {id:"adv_test",branchId:"one",branchName:"One",barberId:"b",barberName:"Barber",amount:20,type:"tip" as const,source:"pos" as const,dateKey:"2026-12-25",createdAt:"2026-12-25T06:00:00.000Z"};
+  const saved = await saveBarberAdvance(input);
+  expect(mock.mutate).toHaveBeenCalledWith({ action: "saveAdvance", record: saved });
+  await deleteBarberAdvance(input.id);
+  expect(mock.mutate).toHaveBeenCalledWith({ action: "deleteAdvance", id: input.id });
 });
