@@ -7,6 +7,9 @@ rules_version = '2';
 // contains branchId, dateKey, integer version and updatedAt; server-only transactional coordination.
 // cash_mutation_audit/{id} contains immutable actor/action/record and before+after snapshots; admin-only read.
 // daily_closings/{branchId}_{dateKey} contains a single immutable cash summary and closing actor.
+// financial_adjustments/{uuid}: immutable, server-created request with target identity, integer satang amounts, reason, evidence reference, actor and timestamp.
+// financial_adjustment_decisions/{uuid}: immutable server decision with actor and timestamp; approved versions advance exactly once.
+// financial_adjustment_heads/{kind_targetId}: server-maintained effective amount and version, never overwrites original receipt.
 // Existing attendance, admin and legacy device contracts remain intact pending their separate migration.
 
 service cloud.firestore {
@@ -311,6 +314,20 @@ service cloud.firestore {
       allow read, write: if false;
     }
     match /cash_mutation_audit/{auditId} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // Private admin reconciliation ledger; every write is validated by the callable.
+    match /financial_adjustments/{requestId} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
+    }
+    match /financial_adjustment_decisions/{requestId} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
+    }
+    match /financial_adjustment_heads/{targetKey} {
       allow read: if isAdmin();
       allow create, update, delete: if false;
     }

@@ -5,14 +5,16 @@ import { DashboardPage } from "./features/dashboard/DashboardPage";
 import { BarbersPage } from "./features/barbers/BarbersPage";
 import { WithdrawalsPage } from "./features/withdrawals/WithdrawalsPage";
 import { PayrollPage } from "./features/payouts/PayrollPage";
+import { AdjustmentsPage } from "./features/adjustments/AdjustmentsPage";
 import { SalesHistoryPage } from "./features/sales/SalesHistoryPage";
 import { LoadingScreen } from "../shared/components/LoadingScreen";
 import { login, logout, watchAuth } from "../shared/firebase/auth";
 import { getUserProfile } from "../shared/firebase/repositories/identity";
 import "./admin-reset.css";
 
-type AdminPage = "dashboard" | "barbers" | "withdrawals" | "payroll" | "sales";
-const pageFromHash = (): AdminPage => window.location.hash === "#admin-barbers" ? "barbers"
+type AdminPage = "dashboard" | "barbers" | "withdrawals" | "payroll" | "sales" | "adjustments";
+const pageFromHash = (): AdminPage => window.location.hash.split("?")[0] === "#admin-adjustments" ? "adjustments"
+  : window.location.hash === "#admin-barbers" ? "barbers"
   : window.location.hash === "#admin-withdrawals" ? "withdrawals"
   : window.location.hash === "#admin-payroll" ? "payroll"
   : window.location.hash === "#admin-sales" ? "sales" : "dashboard";
@@ -154,6 +156,10 @@ export function AdminApp() {
               <i className="fa-solid fa-wallet" aria-hidden="true" />
               <span>จ่ายเงินช่าง</span>
             </a>
+            <a className={"admin-reset-nav-item" + (page === "adjustments" ? " admin-reset-nav-item--active" : "")} href="#admin-adjustments" aria-current={page === "adjustments" ? "page" : undefined} onClick={() => setPage("adjustments")}>
+              <i className="fa-solid fa-clock-rotate-left" aria-hidden="true" />
+              <span>ปรับยอดย้อนหลัง</span>
+            </a>
           </nav>
           <button className="admin-reset-sidebar-logout" type="button" onClick={() => void logout()}>
             <i className="fa-solid fa-right-from-bracket" aria-hidden="true" /> ออกจากระบบ
@@ -197,18 +203,18 @@ export function AdminApp() {
         page === "dashboard" ? "admin-dashboard"
           : page === "barbers" ? "admin-barbers"
           : page === "withdrawals" ? "admin-withdrawals"
-          : page === "payroll" ? "admin-payroll" : "admin-sales"
+          : page === "payroll" ? "admin-payroll" : page === "adjustments" ? "admin-adjustments" : "admin-sales"
       } className="admin-reset-canvas" aria-label={
         page === "dashboard" ? "ภาพรวมร้าน"
           : page === "barbers" ? "จัดการช่าง"
           : page === "withdrawals" ? "รายการเบิกเงิน"
-          : page === "payroll" ? "จ่ายเงินช่าง" : "ประวัติการขาย"
+          : page === "payroll" ? "จ่ายเงินช่าง" : page === "adjustments" ? "ปรับยอดย้อนหลัง" : "ประวัติการขาย"
       }>
         {page === "dashboard" ? <DashboardPage />
           : page === "barbers" ? <BarbersPage />
           : page === "withdrawals" ? <WithdrawalsPage />
           : page === "payroll" ? <PayrollPage admin={{ uid: user.uid, email: user.email }} />
-          : <SalesHistoryPage />}
+          : page === "adjustments" ? <AdjustmentsPage /> : <SalesHistoryPage />}
       </main>
 
       <dialog
@@ -246,6 +252,10 @@ export function AdminApp() {
             <a className={"admin-reset-nav-item" + (page === "payroll" ? " admin-reset-nav-item--active" : "")} href="#admin-payroll" aria-current={page === "payroll" ? "page" : undefined} onClick={() => { setPage("payroll"); setMenuOpen(false); }}>
               <i className="fa-solid fa-wallet" aria-hidden="true" />
               <span>จ่ายเงินช่าง</span>
+            </a>
+            <a className={"admin-reset-nav-item" + (page === "adjustments" ? " admin-reset-nav-item--active" : "")} href="#admin-adjustments" aria-current={page === "adjustments" ? "page" : undefined} onClick={() => { setPage("adjustments"); setMenuOpen(false); }}>
+              <i className="fa-solid fa-clock-rotate-left" aria-hidden="true" />
+              <span>ปรับยอดย้อนหลัง</span>
             </a>
           </nav>
           <button className="admin-reset-logout" type="button" onClick={() => void logout()}>

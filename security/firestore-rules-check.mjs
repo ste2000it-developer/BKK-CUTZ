@@ -289,3 +289,24 @@ test("past attendance is immutable and only a correctly scoped current attendanc
   }
   await assertSucceeds(setDoc(doc(as("branch-one"),"barber_attendance",businessDate+"_one_fixture-barber"),{...old,dateKey:businessDate}));
 });
+
+test("reconciliation requests, decisions and effective heads are admin-readable but server-write-only", async () => {
+  const names=["financial_adjustments","financial_adjustment_decisions","financial_adjustment_heads"];
+  await env.withSecurityRulesDisabled(async context=>{
+    const db=context.firestore();
+    await Promise.all(names.map(name=>setDoc(doc(db,name,"fixture"),{targetKey:"cash_one",requestedByUid:"admin",version:1})));
+  });
+  for(const name of names){
+    await assertSucceeds(getDoc(doc(as("admin"),name,"fixture")));
+    await assertSucceeds(getDocs(query(collection(as("admin"),name),where("targetKey","==","cash_one"))));
+    for(const db of [guest(),as("branch-one"),as("branch-two"),as("disabled-user")]){
+      await assertFails(getDoc(doc(db,name,"fixture")));
+      await assertFails(getDocs(collection(db,name)));
+    }
+    for(const db of [guest(),as("branch-one"),as("admin")]){
+      await assertFails(setDoc(doc(db,name,"new"),{targetKey:"cash_one",requestedByUid:"admin",version:2}));
+      await assertFails(updateDoc(doc(db,name,"fixture"),{requestedByUid:"other",version:2}));
+      await assertFails(deleteDoc(doc(db,name,"fixture")));
+    }
+  }
+});

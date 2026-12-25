@@ -9,6 +9,7 @@ const { CashDayError } = require("./cash-day");
 const { closeStore } = require("./cash-closing");
 const { mutateCash } = require("./cash-mutations");
 const { recordPayout } = require("./record-payout");
+const { adjustFinance } = require("./financial-adjustments");
 
 initializeApp();
 const db = getFirestore();
@@ -208,4 +209,5 @@ function cashCallable(operation) {
 exports.closeStore = cashCallable(closeStore);
 exports.mutateCash = cashCallable(mutateCash);
 exports.recordPayout = cashCallable(recordPayout);
+exports.adjustFinance = cashCallable(adjustFinance);
 

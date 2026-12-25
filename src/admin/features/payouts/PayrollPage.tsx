@@ -489,6 +489,7 @@ export function PayrollPage({ admin }: { admin: AdminIdentity }) {
                   <i aria-hidden="true" />{selectedPaid ? "จ่ายแล้ว" : "รอจ่าย"}
                 </span>
               </div>
+              {selectedPaid && paidRecords.get(selected.barberId)?.id && <a className="ui-button-secondary" href={"#admin-adjustments?kind=payout&date="+encodeURIComponent(cycle.payoutDateKey)+"&target="+encodeURIComponent(paidRecords.get(selected.barberId)!.id)}>ดูหรือปรับยอดที่จ่ายจริง</a>}
               {selectedPaid && selected.snapshotIncomplete && (
                 <p className="pay-slip-difference" role="status">บันทึกจ่ายเดิมมีรายละเอียดไม่ครบหรือยอดรายวันไม่ตรงกับยอดที่บันทึก กรุณาตรวจสอบประวัติเดิม ระบบไม่คำนวณทับยอดจ่าย</p>
               )}
@@ -578,7 +579,7 @@ export function PayrollPage({ admin }: { admin: AdminIdentity }) {
                 ? "รอบนี้ไม่มียอดเงินจ่าย ระบบจะบันทึกปิดรอบสำหรับช่างคนนี้และเก็บยอดค้างไปงวดถัดไป (ถ้ามี)"
                 : "กรุณายืนยันหลังจากจ่ายเงินให้ช่างจริงแล้วเท่านั้น การกดยืนยันคือการบันทึกประวัติว่าจ่ายแล้ว ไม่ใช่การโอนเงินอัตโนมัติ"}</p>
               {selected.advanceCarryoverAmount > 0 && <div className="pay-confirm-carry"><i className="fa-solid fa-circle-info" aria-hidden="true" /> ยังมียอดเบิกค้าง {money(selected.advanceCarryoverAmount)} ที่ต้องยกไปงวดถัดไป</div>}
-              <p className="pay-confirm-warning"><i className="fa-solid fa-lock" aria-hidden="true" /> เมื่อบันทึกแล้วจะไม่สามารถยกเลิกหรือแก้ไขจากหน้านี้ได้</p>
+              <p className="pay-confirm-warning"><i className="fa-solid fa-lock" aria-hidden="true" /> เมื่อบันทึกแล้ว ต้นฉบับจะถูกล็อก การปรับยอดที่จ่ายจริงต้องผ่านเมนูปรับยอดย้อนหลัง</p>
               {actionError && <div className="pay-confirm-error" role="alert">{actionError}</div>}
             </div>
             <footer className="pay-confirm-actions">
