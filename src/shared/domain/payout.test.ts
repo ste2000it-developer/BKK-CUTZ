@@ -429,7 +429,7 @@ describe("financial reconciliation regressions", () => {
     const [original] = buildPayoutRows([tx("a","2026-01-10",100)],[],[{id:"tip",barberId:"b",dateKey:"2026-01-10",amount:10,type:"tip"}]);
     const snapshot = createPayoutWriteData(cycle, original, {uid:"admin"});
     const live = buildPayoutRows([tx("other","2026-01-11",900)],[]);
-    const rows = usePaidPayoutSnapshots(live, new Map([["b",snapshot],["old",{barberId:"old",totalAmount:350,status:"paid"}]]));
+    const rows = usePaidPayoutSnapshots(live, new Map<string, Record<string, unknown>>([["b",snapshot],["old",{barberId:"old",totalAmount:350,status:"paid"}]]));
     expect(rows.find(r=>r.barberId==="b")).toMatchObject({totalAmount:490,transactionIds:["a"],snapshotIncomplete:false,advances:[{id:"tip",amount:10}]});
     expect(rows.find(r=>r.barberId==="old")).toMatchObject({totalAmount:350,snapshotIncomplete:true,dailyBreakdown:[]});
   });
