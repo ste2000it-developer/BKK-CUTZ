@@ -78,7 +78,7 @@ export async function listLateSales(start:string,end:string):Promise<LateReceipt
   const result:LateReceipt[]=[],ids=new Set<string>();
   // Never silently truncate a finance or payroll preview.
   for(let i=0;i<100;i++){
-    const page=await invoke<{action:"listLate";start:string;end:string;cursor:Cursor|null},{rows:LateReceipt[];next:Cursor|null}>({action:"listLate",start,end,cursor});
+    const page: {rows:LateReceipt[];next:Cursor|null}=await invoke<{action:"listLate";start:string;end:string;cursor:Cursor|null},{rows:LateReceipt[];next:Cursor|null}>({action:"listLate",start,end,cursor});
     for(const row of page.rows){
       if(ids.has(row.id)||row.dateKey<start||row.dateKey>end||!Number.isFinite(row.grandTotal))throw new Error("ข้อมูลยอดตกหล่นไม่สอดคล้องกัน");
       ids.add(row.id);result.push(row);

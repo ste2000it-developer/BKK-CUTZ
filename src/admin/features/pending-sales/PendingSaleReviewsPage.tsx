@@ -139,12 +139,12 @@ export function PendingSaleReviewsPage() {
           <h3>บันทึกรายรับตกหล่นหลังปิดบัญชี</h3>
           <p>ค่าบริการ {amount(preview.serviceTotal)} · ทิป {amount(preview.tipAmount)} · รอบจ่าย {preview.cycleId}</p>
           <ul>{preview.services.map((line,i)=><li key={i}>{line.name} · {amount(line.price)}</li>)}</ul>
-          <label>ตรวจสอบเงินรับ<select value={cashHandling} disabled={busy} onChange={e=>{setCashHandling(e.target.value as CashHandling|"");setLateConfirmed(false);}}>
+          <label>ตรวจสอบเงินรับ<select aria-label="ตรวจสอบเงินรับ" value={cashHandling} disabled={busy} onChange={e=>{setCashHandling(e.target.value as CashHandling|"");setLateConfirmed(false);}}>
             <option value="">เลือกผลตรวจสอบ</option>{preview.cashOptions.map(v=><option value={v} key={v}>{cashLabels[v]}</option>)}
           </select></label>
-          <label>หลักฐานเงินรับ<textarea value={cashEvidence} maxLength={500} disabled={busy} onChange={e=>{setCashEvidence(e.target.value);setLateConfirmed(false);}} /></label>
-          <label>หลักฐานบริการและทิปเดิม<textarea value={serviceEvidence} maxLength={500} disabled={busy} onChange={e=>{setServiceEvidence(e.target.value);setLateConfirmed(false);}} /></label>
-          {preview.paid?<><label>ผลตรวจสอบเงินช่างรอบเดิม<select value={payoutMode} disabled={busy} onChange={e=>{setPayoutMode(e.target.value as LatePayoutMode|"");setLateConfirmed(false);}}>
+          <label>หลักฐานเงินรับ<textarea aria-label="หลักฐานเงินรับ" value={cashEvidence} maxLength={500} disabled={busy} onChange={e=>{setCashEvidence(e.target.value);setLateConfirmed(false);}} /></label>
+          <label>หลักฐานบริการและทิปเดิม<textarea aria-label="หลักฐานบริการและทิปเดิม" value={serviceEvidence} maxLength={500} disabled={busy} onChange={e=>{setServiceEvidence(e.target.value);setLateConfirmed(false);}} /></label>
+          {preview.paid?<><label>ผลตรวจสอบเงินช่างรอบเดิม<select aria-label="ผลตรวจสอบเงินช่างรอบเดิม" value={payoutMode} disabled={busy} onChange={e=>{setPayoutMode(e.target.value as LatePayoutMode|"");setLateConfirmed(false);}}>
             <option value="">เลือกรายการ</option><option value="paid_adjustment">จ่ายส่วนเพิ่มแล้วและมีใบปรับยอดที่อนุมัติ</option><option value="paid_no_difference">ตรวจสอบแล้วไม่มียอดจ่ายเพิ่ม</option>
           </select></label>
           {payoutMode==="paid_adjustment"&&<>
@@ -153,7 +153,7 @@ export function PendingSaleReviewsPage() {
             <label>เลขคำขอปรับยอดที่อนุมัติ<input value={adjustmentId} disabled={busy} maxLength={36} onChange={e=>{setAdjustmentId(e.target.value);setLateConfirmed(false);}} /></label>
             <label>ยอดจ่ายเพิ่มที่ตรวจสอบ (บาท)<input inputMode="decimal" value={extraPaid} disabled={busy} maxLength={13} onChange={e=>{setExtraPaid(e.target.value);setLateConfirmed(false);}} /></label>
           </>}</>:<p>รอบนี้ยังไม่จ่าย: บิลตกหล่นจะเข้าคำนวณเงินช่างในรอบเดิมตามสูตรปัจจุบัน ไม่จ่ายเพิ่มด้วยมือซ้ำ</p>}
-          <label>หลักฐานตรวจสอบเงินช่าง<textarea value={payrollEvidence} maxLength={500} disabled={busy} onChange={e=>{setPayrollEvidence(e.target.value);setLateConfirmed(false);}} /></label>
+          <label>หลักฐานตรวจสอบเงินช่าง<textarea aria-label="หลักฐานตรวจสอบเงินช่าง" value={payrollEvidence} maxLength={500} disabled={busy} onChange={e=>{setPayrollEvidence(e.target.value);setLateConfirmed(false);}} /></label>
           <label className="pending-reviews-check"><input type="checkbox" checked={lateConfirmed} disabled={busy} onChange={e=>setLateConfirmed(e.target.checked)} />ยืนยันตรวจสอบเงินจริง บริการ ทิป และเงินช่างแล้ว ไม่บันทึกซ้ำ และเข้าใจว่าเก็บยอดตกหล่นแยก ไม่แก้ใบปิดยอดหรือใบจ่ายเดิม</label>
           <button type="submit" disabled={busy||!lateReady}>ยืนยันบันทึกรายรับตกหล่น</button>
         </form>:preview&&<p>ยังบันทึกยอดตกหล่นไม่ได้: {preview.reason}</p>}
