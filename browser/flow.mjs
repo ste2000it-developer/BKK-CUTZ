@@ -15,7 +15,7 @@ const vite="node_modules/vite/bin/vite.js";
 const build=spawnSync(process.execPath,[vite,"build","--config","browser/vite.config.ts"],{stdio:"inherit",timeout:120000});
 if(build.status!==0)throw new Error("Browser build failed");
 const preview=spawn(process.execPath,[vite,"preview","--config","browser/vite.config.ts","--host","127.0.0.1","--port","4173","--strictPort"],{stdio:"inherit"});
-let browser, pos, page, duplicate, second, late, releaseLate;
+let browser, pos, page, duplicate, second, late, latePaid, releaseLate, releaseLatePaid;
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 const pass=msg=>console.log("BROWSER PASS: "+msg);
 const wait={timeout:25000};
@@ -288,6 +288,16 @@ try{
   const lateRequest=late.waitForRequest(r=>r.method()==="POST"&&r.url().endsWith("/recordPosSale"));
   await late.getByRole("button",{name:/เงินสด/}).click();
   const lateBill=(await lateRequest).postDataJSON().data;
+  // A second held cart represents real money that needs historical reconciliation.
+  const latePaidContext=await safeContext({width:1024,height:768});latePaid=await latePaidContext.newPage();latePaid.setDefaultTimeout(25000);
+  await latePaid.goto(origin);await login(latePaid,"cashier");await newCart(latePaid);
+  const latePaidBarrier=new Promise(resolve=>{releaseLatePaid=resolve;});
+  await latePaid.route("http://127.0.0.1:5001/**/recordPosSale",async route=>{
+    if(route.request().method()==="POST")await latePaidBarrier;return route.continue();
+  });
+  const latePaidRequest=latePaid.waitForRequest(r=>r.method()==="POST"&&r.url().endsWith("/recordPosSale"));
+  await latePaid.getByRole("button",{name:/เงินสด/}).click();
+  const latePaidBill=(await latePaidRequest).postDataJSON().data;
   await Promise.all([pos,second].map(p=>p.getByLabel("เงินสดที่นับจริง (บาท)").fill("500")));
   const closePair=await pairedRequests([pos,second],"closeStore",p=>p.getByRole("button",{name:"ยืนยันปิดร้าน",exact:true}).click(),async()=>{
     await Promise.all([pos,second].map(p=>expect(p.getByRole("heading",{name:"ปิดร้านเรียบร้อยแล้ว"})).toBeVisible(wait)));
@@ -302,7 +312,8 @@ try{
   assert.equal((await db.collection("barber_presence").doc("acceptance-barber").get()).data().active,false);
   pass("simultaneous identical close requests from two devices: one closing and one notification, exact 500 THB counted");
 
-  releaseLate();
+  releaseLate();releaseLatePaid();
+  await expect(latePaid.getByText(/^สาขาปิดยอดของวันนี้แล้ว ไม่สามารถแก้ไขรายการเงินสดเดิมได้/)).toBeVisible(wait);
   await expect(late.getByText(/^สาขาปิดยอดของวันนี้แล้ว ไม่สามารถแก้ไขรายการเงินสดเดิมได้/)).toBeVisible(wait);
   assert.equal((await db.collection("transactions").doc(lateBill.id).get()).exists,false);
   await expect(page.locator(".dash-branch").filter({hasText:"Acceptance One"})).toContainText("ปิดร้านแล้ว",wait);
@@ -349,14 +360,50 @@ try{
   assert.equal((await sales()).length,6);
   assert.equal((await closing.get()).data().expectedCash,500);
   pass("Admin-assisted pending-sale cancellation: permanent rejection of replay, journal clears only after server verification, ledger unchanged");
-  console.log("BROWSER REHEARSAL PASSED: 6 bills / 630 THB; cash close 500 THB; no duplicates or production access");
+  await latePaid.getByRole("button",{name:"ตรวจสอบรายการค้าง"}).click();
+  await latePaid.getByRole("button",{name:"ส่งให้แอดมิน / ตรวจสถานะ"}).click();
+  await expect(latePaid.getByText("ส่งให้แอดมินแล้ว กรุณารอตรวจสอบและกดตรวจสถานะอีกครั้ง")).toBeVisible(wait);
+  await page.getByLabel("เลขบิล",{exact:true}).fill(latePaidBill.id);
+  await page.getByRole("button",{name:"ตรวจสอบเลขบิล"}).click();
+  await expect(page.getByRole("heading",{name:"ยังไม่พบบิลในระบบ"})).toBeVisible(wait);
+  await page.getByLabel("ผลตรวจสอบการชำระเงิน").selectOption("received");
+  await page.getByLabel("ยอดเงินจริงที่ตรวจสอบ (บาท)").fill("100");
+  await page.getByLabel("เหตุผลและหลักฐานอ้างอิง").fill("Acceptance: separately received cash");
+  await page.getByLabel(/ยืนยันว่ารับเงินครบตรงกับบิล/).check();
+  await page.getByRole("button",{name:"รับช่วงบิลที่รับเงินแล้ว"}).click();
+  await expect(page.getByRole("heading",{name:"บันทึกรายรับตกหล่นหลังปิดบัญชี"})).toBeVisible(wait);
+  await page.getByLabel("ตรวจสอบเงินรับ",{exact:true}).selectOption("separate_cash");
+  await page.getByLabel("หลักฐานเงินรับ",{exact:true}).fill("Acceptance: cash outside original count");
+  await page.getByLabel("หลักฐานบริการและทิปเดิม",{exact:true}).fill("Acceptance: original haircut confirmed");
+  await page.getByLabel("หลักฐานตรวจสอบเงินช่าง",{exact:true}).fill("Acceptance: attendance and unpaid cycle checked");
+  await page.getByLabel(/ยืนยันตรวจสอบเงินจริง บริการ ทิป และเงินช่างแล้ว/).check();
+  await page.getByRole("button",{name:"ยืนยันบันทึกรายรับตกหล่น"}).click();
+  await expect(page.getByRole("heading",{name:"กระทบยอดย้อนหลังแล้ว"})).toBeVisible(wait);
+  const lateRecord=(await db.collection("late_sale_reconciliations").doc(latePaidBill.id).get()).data();
+  assert.equal(lateRecord.grandTotal,100);assert.equal(lateRecord.payoutMode,"unpaid_include");
+  assert.equal((await db.collection("transactions").doc(latePaidBill.id).get()).exists,false);
+  assert.equal((await db.collection("pending_sale_paid_open").doc(latePaidBill.id).get()).exists,false);
+  await latePaid.getByRole("button",{name:"ตรวจสอบ / บันทึกบิลเดิม"}).click();
+  await expect(latePaid.getByText(/บิลนี้กระทบยอดย้อนหลังแยกแล้ว/)).toBeVisible(wait);
+  await latePaid.getByRole("button",{name:"ส่งให้แอดมิน / ตรวจสถานะ"}).click();
+  await expect(latePaid.getByText("แอดมินบันทึกรายรับตกหล่นแยกแล้ว ห้ามรับเงินซ้ำ")).toBeVisible(wait);
+  await latePaid.getByRole("button",{name:"รับทราบ / ปิดรายการค้าง"}).click();
+  assert.equal(await latePaid.evaluate(()=>Object.keys(localStorage).some(k=>k.startsWith("bkk-cutz:pending-sale:v1:"))),false);
+  await page.locator('aside a[href="#admin-sales"]').click();
+  const supplemental=page.getByRole("region",{name:"รายรับตกหล่น",exact:true});
+  await expect(supplemental).toContainText("730.00",wait);
+  await expect(supplemental).toContainText("100.00",wait);
+  assert.equal((await sales()).length,6);
+  assert.equal((await closing.get()).data().expectedCash,500);
+  pass("closed-day paid late receipt separately reconciled, payroll routed, original ledger and cash closure unchanged");
+  console.log("BROWSER REHEARSAL PASSED: 6 original bills / 630 THB + 100 THB late receipt; cash close 500 THB; no duplicates or production access");
 }catch(error){
-  for(const [name,screen] of [["POS",pos],["Duplicate POS",duplicate],["Admin",page],["Second POS",second],["Late POS",late]]){
+  for(const [name,screen] of [["POS",pos],["Duplicate POS",duplicate],["Admin",page],["Second POS",second],["Late POS",late],["Late paid POS",latePaid]]){
     if(screen&&!screen.isClosed()) console.log(name+" DEMO SCREEN: "+(await screen.locator("body").innerText().catch(()=>"(unavailable)")).slice(0,4000));
   }
   const presence=await db.collection("barber_presence").doc("acceptance-barber").get();
   console.log("DEMO PRESENCE: "+JSON.stringify(presence.data()??null));
   throw error;
 }finally{
-  releaseLate?.();await browser?.close();preview.kill();await db.terminate();await deleteApp(admin);
+  releaseLate?.();releaseLatePaid?.();await browser?.close();preview.kill();await db.terminate();await deleteApp(admin);
 }

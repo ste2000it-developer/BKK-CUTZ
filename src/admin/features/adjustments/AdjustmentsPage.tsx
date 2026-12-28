@@ -177,6 +177,7 @@ export function AdjustmentsPage() {
           <div className="adj-row-header"><strong>{baht(row.beforeSatang)} → {baht(row.afterSatang)}</strong>
             <span className={"adj-status "+(decision?.decision||"pending")}>{decision?.decision==="approved"?"อนุมัติแล้ว":decision?.decision==="rejected"?"ไม่อนุมัติ":"รอตรวจสอบ"}</span></div>
           <p>{row.reason}</p><p>หลักฐาน: {row.evidenceRef}</p>
+          {row.evidenceRef.startsWith("late-sale:")&&<p>เลขคำขอสำหรับอ้างอิงบิลตกหล่น: <code>{row.id}</code></p>}
           <small>{adjustmentTimestamp(row.requestedAt)} · ผู้ขอ: {row.requestedByUid}</small>
           {decision&&<><small>{adjustmentTimestamp(decision.decidedAt)} · ผู้ตรวจสอบ: {decision.decidedByUid}</small>{decision.note&&<p>หมายเหตุ: {decision.note}</p>}</>}
           {!decision&&<><div className="adj-actions">

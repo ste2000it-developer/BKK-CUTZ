@@ -16,6 +16,13 @@ import { app, db } from "../client";
 import { getFunctions, httpsCallable } from "firebase/functions";
 
 import { listBarberAdvances, type BarberAdvanceRecord } from "./advances";
+import { listLateSales, type LateReceipt } from "./pending-sale-review";
+
+function mergePayrollSources<T extends PayoutTransaction & {id:string}>(original:T[],late:LateReceipt[]) {
+  const combined=[...original,...late.filter(row=>row.payoutMode==="unpaid_include")];
+  if(new Set(combined.map(row=>row.id)).size!==combined.length)throw new Error("พบเลขบิลซ้ำระหว่างยอดเดิมและยอดตกหล่น");
+  return combined;
+}
 
 export type FirestoreRecord = {
   id: string;
@@ -79,18 +86,19 @@ export function mapFirestoreRecords<T extends object>(
 }
 
 export async function listPayoutCycleSources(): Promise<PayoutCycleSources> {
-  const [transactionSnapshot, attendanceSnapshot, payoutSnapshot, advanceSnapshot] =
+  const [transactionSnapshot, attendanceSnapshot, payoutSnapshot, advanceSnapshot, late] =
     await Promise.all([
       getDocsFromServer(collection(db, "transactions")),
       getDocsFromServer(collection(db, "barber_attendance")),
       getDocsFromServer(collection(db, "barber_payouts")),
       getDocsFromServer(collection(db, "barber_advances")),
+      listLateSales("0001-01-01","9999-12-31"),
     ]);
 
   return {
-    transactions: mapFirestoreRecords<PayoutTransaction>(
+    transactions: mergePayrollSources(mapFirestoreRecords<PayoutTransaction>(
       transactionSnapshot.docs,
-    ),
+    ),late),
     attendance: mapFirestoreRecords<PayoutAttendance>(
       attendanceSnapshot.docs,
     ),
@@ -114,20 +122,21 @@ export async function loadPayoutCycleData(
     where("dateKey", ">=", startKey),
     where("dateKey", "<=", endKey),
   );
-  const [transactionSnapshot, attendanceSnapshot, payoutSnapshot, advances] =
+  const [transactionSnapshot, attendanceSnapshot, payoutSnapshot, advances, late] =
     await Promise.all([
       getDocsFromServer(transactionQuery),
       getDocsFromServer(attendanceQuery),
       getDocsFromServer(collection(db, "barber_payouts")),
       listBarberAdvances(startKey, endKey),
+      listLateSales(startKey,endKey),
     ]);
 
   const payouts = mapFirestoreRecords(payoutSnapshot.docs) as PayoutRecord[];
 
   return {
-    transactions: mapFirestoreRecords<PayoutTransaction>(
+    transactions: mergePayrollSources(mapFirestoreRecords<PayoutTransaction>(
       transactionSnapshot.docs,
-    ),
+    ),late),
     attendance: mapFirestoreRecords<PayoutAttendance>(
       attendanceSnapshot.docs,
     ),

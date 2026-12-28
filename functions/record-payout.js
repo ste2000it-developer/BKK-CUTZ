@@ -70,7 +70,11 @@ async function recordPayout({ uid, email, data, db, now = () => new Date(), serv
     const rows = async name => tx.listBarberRange(name, barberId, start, cycle.endKey);
     if ((await rows("pending_sale_paid_open")).length)
       fail("failed-precondition", "ช่างมีบิลที่รับเงินแล้วรอกระทบยอดในรอบที่ยังไม่จ่าย กรุณาตรวจสอบก่อนบันทึกจ่าย");
-    const transactions = await rows("transactions");
+    const original = await rows("transactions");
+    const supplemental=(await rows("late_sale_reconciliations")).filter(row=>row.payoutMode==="unpaid_include");
+    const transactions=[...original,...supplemental];
+    if(new Set(transactions.map(row=>row.id)).size!==transactions.length)
+      fail("failed-precondition","พบเลขบิลซ้ำระหว่างยอดเดิมและยอดตกหล่น");
     const attendance = await rows("barber_attendance");
     const advances = await rows("barber_advances");
     const hasEarlier = [

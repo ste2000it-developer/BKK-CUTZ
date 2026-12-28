@@ -2,6 +2,8 @@
 const { SaleError, validateRequest, checkoutRequestHash, isVoidedSale, recordPosSaleInTransaction, bangkokDate } = require("./pos-sale");
 const { readDay, touchDay } = require("./cash-day");
 const { readPayoutGuard, touchPayoutGuard } = require("./payout-guard");
+const { validDate } = require("./cash-day");
+const { LATE, validLateInput, lateContext, latePreview, latePublic, lateDetail, writeLate, sameLateInput } = require("./late-sale-reconciliation");
 
 const REVIEWS = "pending_sale_reviews", RESOLUTIONS = "pending_sale_resolutions",
   PAYLOADS = "pending_sale_payloads", PAID = "pending_sale_paid_claims", OPEN = "pending_sale_paid_open";
@@ -21,13 +23,17 @@ const summary = row => ({
   dateKey: row.dateKey, createdAt: row.createdAt, grandTotal: row.grandTotal, paymentMethod: row.paymentMethod,
   checkoutRequestHash: row.checkoutRequestHash,
 });
-function state({ existing, resolution, paid, open }, scope) {
-  if (existing && resolution || open && (!paid || existing || resolution) ||
-      paid && !open && !existing && !resolution ||
+function state({ existing, resolution, paid, open, late }, scope) {
+  if (existing && resolution || late && (existing || resolution || !paid) || open && (!paid || existing || resolution || late) ||
+      paid && !open && !existing && !resolution && !late ||
       paid && resolution && resolution.disposition !== "refunded") conflict();
-  for (const row of [existing,resolution,paid,open]) if (row && !matches(row,scope)) conflict();
+  for (const row of [existing,resolution,paid,open,late]) if (row && !matches(row,scope)) conflict();
   if (paid && (!Number.isSafeInteger(paid.verifiedSatang) || paid.verifiedSatang<=0 || !evidence(paid.evidence) ||
       open && (open.verifiedSatang!==paid.verifiedSatang || open.barberId!==paid.barberId))) conflict();
+  if (late) {
+    if(late.verifiedSatang!==paid.verifiedSatang) conflict();
+    return "reconciled";
+  }
   if (existing) return isVoidedSale(existing) ? "voided" : "recorded";
   if (resolution) return "cancelled";
   if (paid) return "paid_pending";
@@ -36,8 +42,8 @@ function state({ existing, resolution, paid, open }, scope) {
 async function readCase(tx,id) {
   const existing=await tx.get("transactions",id), review=await tx.get(REVIEWS,id),
     resolution=await tx.get(RESOLUTIONS,id), payload=await tx.get(PAYLOADS,id),
-    paid=await tx.get(PAID,id), open=await tx.get(OPEN,id);
-  return {existing,review,resolution,payload,paid,open};
+    paid=await tx.get(PAID,id), open=await tx.get(OPEN,id), late=await tx.get(LATE,id);
+  return {existing,review,resolution,payload,paid,open,late};
 }
 function frozenPayload(payload, review) {
   if (!payload || !matches(payload,review) || !payload.sale || payload.sale.id !== review.id) conflict();
@@ -63,7 +69,7 @@ const paidDetail = row => ({verifiedSatang:row.verifiedSatang, evidence:row.evid
 async function reviewPendingPosSale({ uid, data, db, now=()=>new Date(), serverTimestamp, verifySlip }) {
   if (!uid) fail("unauthenticated", "กรุณาเข้าสู่ระบบ");
   const action = data?.action;
-  if (!["request", "list", "inspect", "cancel", "markPaid", "recoverPaid"].includes(action)) invalid();
+  if (!["request", "list", "inspect", "cancel", "markPaid", "recoverPaid", "reconcileLate", "listLate"].includes(action)) invalid();
   if (action === "request") {
     if (!exact(data, ["action", "sale"])) invalid();
     const sale = data.sale;
@@ -97,8 +103,21 @@ async function reviewPendingPosSale({ uid, data, db, now=()=>new Date(), serverT
       return { reviews: rows.map(summary), paidOpen: paidOpen.slice(0,100).map(summary), morePaid:paidOpen.length>100 };
     });
   }
+  if(action==="listLate"){
+    if(!exact(data,["action","start","end","cursor"])||!validDate(data.start)||!validDate(data.end)||data.start>data.end||
+       !(data.cursor===null||exact(data.cursor,["dateKey","id"])&&validDate(data.cursor.dateKey)&&data.cursor.dateKey>=data.start&&
+         data.cursor.dateKey<=data.end&&validId(data.cursor.id)))invalid();
+    return db.run(async tx=>{
+      const user=await tx.get("users",uid);
+      if(!user||user.active!==true||user.role!=="admin")deny();
+      const records=await tx.listLateSales(data.start,data.end,data.cursor);
+      const page=records.slice(0,100),last=page.at(-1);
+      return {rows:page.map(latePublic),next:records.length>100?{dateKey:last.dateKey,id:last.id}:null};
+    });
+  }
   if (!validId(data.id)) invalid();
   if (action === "inspect" && !exact(data, ["action", "id"])) invalid();
+  if(action==="reconcileLate"&&(!validHash(data.checkoutRequestHash)||!validLateInput(data)))invalid();
   if (action === "cancel" && (!exact(data, ["action", "id", "checkoutRequestHash", "disposition", "reason", "confirmed"])
     || !validHash(data.checkoutRequestHash) || !["not_received", "refunded"].includes(data.disposition)
     || !evidence(data.reason) || data.confirmed !== true)) invalid();
@@ -109,14 +128,23 @@ async function reviewPendingPosSale({ uid, data, db, now=()=>new Date(), serverT
   return db.run(async tx => {
     const user = await tx.get("users", uid);
     if (!user || user.active !== true || user.role !== "admin") deny();
-    const row=await readCase(tx,data.id), {review,resolution,paid,payload}=row;
+    const row=await readCase(tx,data.id), {review,resolution,paid,payload,late}=row;
     if (!review) fail("not-found", "ไม่พบคำขอตรวจสอบบิลจากสาขา");
     const status=state(row,review);
     if (paid && !payload) conflict();
     if (payload) frozenPayload(payload,review);
-    if (action === "inspect") return { id:data.id,status,review:summary(review),payloadAvailable:Boolean(payload),
-      ...(paid ? {paid:paidDetail(paid)} : {}),
-      ...(resolution ? {disposition:resolution.disposition,reason:resolution.reason} : {}) };
+    if (action === "inspect") {
+      let preview;
+      if(status==="paid_pending"){
+        const sale=frozenPayload(payload,review);
+        preview=latePreview(sale,await lateContext(tx,sale,now));
+      }
+      return { id:data.id,status,review:summary(review),payloadAvailable:Boolean(payload),
+        ...(paid ? {paid:paidDetail(paid)} : {}),
+        ...(preview ? {latePreview:preview} : {}),
+        ...(late ? {late:lateDetail(late)} : {}),
+        ...(resolution ? {disposition:resolution.disposition,reason:resolution.reason} : {}) };
+    }
     if (review.checkoutRequestHash !== data.checkoutRequestHash) conflict();
     if (action === "markPaid") {
       const proof=data.evidence.trim();
@@ -137,6 +165,17 @@ async function reviewPendingPosSale({ uid, data, db, now=()=>new Date(), serverT
       tx.create(OPEN,data.id,record);
       touchCaseGuards(tx,guards,serverTimestamp);
       return {id:data.id,status:"paid_pending"};
+    }
+    if(action==="reconcileLate"){
+      if(status==="reconciled"){
+        if(!sameLateInput(late,data))conflict();
+        return {id:data.id,status};
+      }
+      if(status!=="paid_pending")fail("failed-precondition","ต้องเป็นบิลรับเงินที่ยังไม่บันทึกและไม่คืนเงิน");
+      const sale=frozenPayload(payload,review);
+      const guards=await readCaseGuards(tx,sale);
+      await writeLate({tx,uid,sale,claim:paid,review,data,guards,now,serverTimestamp,verifySlip,touchCaseGuards});
+      return {id:data.id,status:"reconciled"};
     }
     if (action==="recoverPaid") {
       if (!paid || !["paid_pending","recorded"].includes(status))

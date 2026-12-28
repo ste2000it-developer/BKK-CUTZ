@@ -34,6 +34,9 @@ test("trusted checkout commits original receipt once in a real Firestore demo tr
   const raceRefs=reviewCollections.map(c=>db.collection(c).doc(raceId));
   const paidId="integration-paid-race",paidSale={...data,id:paidId};
   const paidRefs=reviewCollections.map(c=>db.collection(c).doc(paidId));
+  const lateId="integration-late-race",lateSale={...data,id:lateId},lateHash=checkoutRequestHash(lateSale);
+  const lateRefs=[...reviewCollections,"late_sale_reconciliations"].map(c=>db.collection(c).doc(lateId));
+  seed.push(["barber_attendance",dateKey+"_"+branchId+"_"+barberId,{branchId,dateKey,barberId,attended:true}]);
   const admin="integration-review-admin",hash=checkoutRequestHash(paidSale);
   const mark=()=>review({action:"markPaid",id:paidId,checkoutRequestHash:hash,verifiedSatang:12000,evidence:"Demo payment independently checked",confirmed:true},admin);
   const recover=()=>review({action:"recoverPaid",id:paidId,checkoutRequestHash:hash},admin);
@@ -46,7 +49,7 @@ test("trusted checkout commits original receipt once in a real Firestore demo tr
     verifySlip: async () => { throw new Error("Cash checkout must not check slips"); },
   });
   try {
-    await Promise.all([...raceRefs.map(r=>r.delete()),...paidRefs.map(r=>r.delete()),ref("transactions", data.id).delete(), ref("transactions", "integration-new-sale").delete(),
+    await Promise.all([...raceRefs.map(r=>r.delete()),...paidRefs.map(r=>r.delete()),...lateRefs.map(r=>r.delete()),ref("transactions", data.id).delete(), ref("transactions", "integration-new-sale").delete(),
       ref("daily_closings", closingId).delete(), ref("payout_source_guards", barberId).delete(), ...seed.map(([c, id, row]) => ref(c, id).set(row))]);
     const results = await Promise.all([run(), run()]);
     assert.equal(results.filter(r => !r.alreadySaved).length, 1);
@@ -76,11 +79,25 @@ test("trusted checkout commits original receipt once in a real Firestore demo tr
     assert.equal(claim.exists,true);assert.equal(open.exists,false);
     assert.equal((await review({action:"request",sale:paidSale})).status,paidReceipt.exists?"recorded":"cancelled");
     await ref("daily_closings", closingId).set({ branchId, dateKey });
+    await review({action:"request",sale:lateSale});
+    await review({action:"markPaid",id:lateId,checkoutRequestHash:lateHash,verifiedSatang:12000,evidence:"Demo late payment",confirmed:true},admin);
+    const lateInput={action:"reconcileLate",id:lateId,checkoutRequestHash:lateHash,cashHandling:"separate_cash",
+      cashEvidence:"Demo separately held cash",serviceEvidence:"Demo service verified",payoutMode:"unpaid_include",
+      payoutAdjustmentId:"",extraPaidSatang:0,payrollEvidence:"Demo attendance verified",confirmed:true};
+    const lateOutcome=await Promise.allSettled([review(lateInput,admin),review({action:"cancel",id:lateId,
+      checkoutRequestHash:lateHash,disposition:"refunded",reason:"Demo refund verified",confirmed:true},admin)]);
+    assert.equal(lateOutcome.filter(r=>r.status==="fulfilled").length,1);
+    const [lateReceipt,,lateResolution,,,lateOpen,supplement]=await Promise.all(lateRefs.map(r=>r.get()));
+    assert.equal(lateReceipt.exists,false);assert.equal(lateOpen.exists,false);assert.notEqual(lateResolution.exists,supplement.exists);
+    const listed=await review({action:"listLate",start:dateKey,end:dateKey,cursor:null},admin);
+    assert.equal(listed.rows.some(row=>row.id===lateId),supplement.exists);
+    assert.equal((await review({action:"request",sale:lateSale})).status,supplement.exists?"reconciled":"cancelled");
+    assert.deepEqual((await ref("daily_closings",closingId).get()).data(),{branchId,dateKey});
     await assert.rejects(run({ ...data, id: "integration-new-sale" }), { code: "failed-precondition" });
     assert.equal((await ref("transactions", "integration-new-sale").get()).exists, false);
     assert.equal((await run()).alreadySaved, true);
   } finally {
-    await Promise.all([...raceRefs.map(r=>r.delete()),...paidRefs.map(r=>r.delete()),ref("transactions", data.id).delete(), ref("transactions", "integration-new-sale").delete(),
+    await Promise.all([...raceRefs.map(r=>r.delete()),...paidRefs.map(r=>r.delete()),...lateRefs.map(r=>r.delete()),ref("transactions", data.id).delete(), ref("transactions", "integration-new-sale").delete(),
       ref("daily_closings", closingId).delete(), ref("payout_source_guards", barberId).delete(), ...seed.map(([c, id]) => ref(c, id).delete())]);
     await db.terminate();
     await deleteApp(app);

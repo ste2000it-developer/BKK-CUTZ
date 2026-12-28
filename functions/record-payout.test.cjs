@@ -117,3 +117,20 @@ test("verified paid unresolved bill prevents payout for unsettled cycle until cl
   f.docs.set("pending_sale_paid_open/late",{barberId,branchId:"one",dateKey:day,grandTotal:100});
   assert.equal((await f.run(receipt)).alreadySaved,true);
 });
+
+test("unpaid supplemental receipt enters canonical payroll once; settled supplement stays out",async()=>{
+  const f=fixture();
+  const late={id:"late",barberId,barberName:"Barber",branchId:"one",branchName:"One",dateKey:day,
+    services:[{price:100}],tipAmount:20,payoutMode:"unpaid_include"};
+  f.docs.set("late_sale_reconciliations/late",late);
+  f.docs.set("late_sale_reconciliations/other",{...late,id:"other",tipAmount:99,payoutMode:"paid_adjustment"});
+  const stale=await preview();
+  await assert.rejects(f.run(stale),{code:"failed-precondition"});
+  const calc=await import("./generated/payout/payout.mjs"),cycle=calc.getPayoutCycle(calc.fromDateKey(key));
+  const row=calc.buildPayoutRows([late],[attendance],[])[0];
+  const receipt=calc.createPayoutWriteData(cycle,row,{uid:"admin",email:"admin@example.com"});
+  assert.deepEqual(receipt.transactionIds,["late"]);
+  assert.equal((await f.run(receipt)).alreadySaved,false);
+  assert.deepEqual(f.docs.get("barber_payouts/"+id).transactionIds,["late"]);
+  assert.equal((await f.run(receipt)).alreadySaved,true);
+});

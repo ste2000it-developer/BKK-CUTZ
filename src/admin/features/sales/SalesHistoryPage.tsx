@@ -7,6 +7,7 @@ import { historyAmounts, historyServices, recordedSaleSatang } from "../../../sh
 import { isVoidedTransaction } from "../../../shared/domain/transaction-status";
 import { listBranches, type BranchRecord } from "../../../shared/firebase/repositories/branches";
 import { listTransactionsByDate, type TransactionHistoryRecord } from "../../../shared/firebase/repositories/transactions";
+import { listLateSales, type LateReceipt } from "../../../shared/firebase/repositories/pending-sale-review";
 import "./sales-history.css";
 
 type BillFilter = "all" | "active" | "voided";
@@ -46,13 +47,22 @@ export function SalesHistoryPage() {
   const [dateKey, setDateKey] = useState(() => bangkokBusinessDate());
   const [branches, setBranches] = useState<BranchRecord[]>([]);
   const [transactions, setTransactions] = useState<TransactionHistoryRecord[]>([]);
+  const [refresh,setRefresh]=useState(0);
+  const [late,setLate]=useState<LateReceipt[]>([]);
+  const [lateDate,setLateDate]=useState("");
+  const [lateError,setLateError]=useState("");
+  useEffect(()=>{
+    let live=true;setLateDate("");setLateError("");
+    void listLateSales(dateKey,dateKey).then(rows=>{if(live){setLate(rows);setLateDate(dateKey);}})
+      .catch(()=>{if(live)setLateError("โหลดรายรับตกหล่นไม่ได้ กรุณาลองใหม่");});
+    return()=>{live=false;};
+  },[dateKey,refresh]);
   const [loadedDate, setLoadedDate] = useState("");
   const [branchFilter, setBranchFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState<BillFilter>("all");
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [refresh, setRefresh] = useState(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
 
@@ -100,6 +110,8 @@ export function SalesHistoryPage() {
     () => current.filter((row) => branchFilter === "all" || row.branchId === branchFilter),
     [current, branchFilter],
   );
+  const lateRows=lateDate===dateKey&&!lateError?late.filter(row=>branchFilter==="all"||row.branchId===branchFilter):[];
+  const lateTotal=lateRows.reduce((n,row)=>n+Math.round(row.grandTotal*100),0)/100;
   const active = branchTransactions.filter((row) => !isVoidedTransaction(row));
   const cancelled = branchTransactions.length - active.length;
   const totalSales = active.reduce((sum, row) => sum + recordedSaleSatang(row), 0) / 100;
@@ -173,7 +185,7 @@ export function SalesHistoryPage() {
 
       <section className="sales-overview" aria-label="สรุปยอดขายวันที่เลือก">
         <div className="sales-revenue">
-          <div className="sales-revenue-title"><span>ยอดขายรวม</span><i className="fa-solid fa-chart-line" aria-hidden="true" /></div>
+          <div className="sales-revenue-title"><span>ยอดขายจากบิลเดิม</span><i className="fa-solid fa-chart-line" aria-hidden="true" /></div>
           <strong>{!loading && loadedDate === dateKey && !error ? money(totalSales) : "—"}</strong>
           <p>ค่าบริการและทิป · ไม่รวมรายการยกเลิก</p>
         </div>
@@ -189,6 +201,18 @@ export function SalesHistoryPage() {
         </div>
       </section>
 
+      <section className="sales-history ui-section" aria-label="รายรับตกหล่น">
+        <div className="sales-history-head ui-section-header"><div><h3>รายรับตกหล่นหลังปิดบัญชี</h3><p>แยกจากบิลเดิมและยอดปิดเงินสด ไม่ได้บันทึกซ้ำในบิล POS</p></div>
+          <strong>{lateDate===dateKey&&!lateError?money(lateTotal):"—"}</strong>
+        </div>
+        {lateError?<p role="alert">{lateError}</p>:lateDate!==dateKey?<p>กำลังโหลด...</p>:<>
+          {!loading&&!error&&loadedDate===dateKey&&<p>ยอดรับรวมบิลเดิมและรายรับตกหล่น: <strong>{money(totalSales+lateTotal)}</strong></p>}
+          {lateRows.length===0?<p>ไม่มีรายรับตกหล่น</p>:<div className="sales-list ui-row-list">{lateRows.map(row=><div className="ui-list-row" key={row.id}>
+            <div><strong>บิล {shortId(row.id)}</strong><span>{row.barberName} · {row.branchName}</span><small>{paymentName(row.paymentMethod)} · รอบเดิม {row.payoutMode==="unpaid_include"?"รวมค่ามือ": "ตรวจสอบการจ่ายแล้ว"}</small></div>
+            <strong>{money(row.grandTotal)}</strong>
+          </div>)}</div>}
+        </>}
+      </section>
       <section className="sales-history ui-section" aria-labelledby="sales-history-title">
         <div className="sales-history-head ui-section-header">
           <div>

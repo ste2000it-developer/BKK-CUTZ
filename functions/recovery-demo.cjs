@@ -15,7 +15,7 @@ const { adjustFinance }=require("./financial-adjustments");
 const COLLECTIONS=["users","branches","barbers","services","barber_presence","barber_attendance","transactions",
   "shop_expenses","barber_advances","daily_closings","cash_day_guards","cash_mutation_audit","barber_payouts",
   "payout_source_guards","financial_adjustments","financial_adjustment_decisions","financial_adjustment_heads",
-  "pending_sale_reviews","pending_sale_resolutions","pending_sale_payloads","pending_sale_paid_claims","pending_sale_paid_open",
+  "pending_sale_reviews","pending_sale_resolutions","pending_sale_payloads","pending_sale_paid_claims","pending_sale_paid_open","late_sale_reconciliations",
   "admin_notifications","admin_push_devices","reader_scans","reader_results"];
 const DAY="2026-12-10", PAY_DATE="2026-12-16", BRANCH="recovery-branch", BARBER="recovery-barber",
   ADMIN="recovery-admin", CASHIER="recovery-cashier", SERVICE="recovery-cut", BRANCH_NAME="Recovery Example",
@@ -43,6 +43,12 @@ const paidRequest={action:"request",sale:paidSale};
 const paidMark={action:"markPaid",id:paidSale.id,checkoutRequestHash:checkoutRequestHash(paidSale),
   verifiedSatang:10000,evidence:"Demo received money, closed receipt remains unchanged",confirmed:true};
 const paidRecover={action:"recoverPaid",id:paidSale.id,checkoutRequestHash:checkoutRequestHash(paidSale)};
+const lateSale={...sale(),id:"recovery-late-reconciled"};
+const lateHash=checkoutRequestHash(lateSale),lateRequest={action:"request",sale:lateSale};
+const lateMark={action:"markPaid",id:lateSale.id,checkoutRequestHash:lateHash,verifiedSatang:10000,evidence:"Demo received cash",confirmed:true};
+const latePost={action:"reconcileLate",id:lateSale.id,checkoutRequestHash:lateHash,cashHandling:"separate_cash",
+  cashEvidence:"Demo separate cash proof",serviceEvidence:"Demo original service checked",payoutMode:"paid_no_difference",
+  payoutAdjustmentId:"",extraPaidSatang:0,payrollEvidence:"Demo guarantee already covers service, verified",confirmed:true};
 const expense={id:"recovery-expense",...common,amount:20,reason:"Demo supplies",note:"",createdAt:dayNow.toISOString(),source:"pos"};
 const tip={...expense,id:"recovery-tip",amount:10,reason:"",type:"tip",status:"active",createdByUid:CASHIER,createdByEmail:""};
 const advance={...expense,id:"recovery-advance",branchId:"",branchName:"",amount:50,reason:"Demo advance",source:"admin",
@@ -170,6 +176,9 @@ async function main(){
       assert.equal((await adjust(correction)).alreadySaved,false);
       assert.equal((await adjust(approve(correction.id))).alreadySaved,false);
     }
+    assert.equal((await review(lateRequest)).status,"pending");
+    assert.equal((await review(lateMark,ADMIN)).status,"paid_pending");
+    assert.equal((await review(latePost,ADMIN)).status,"reconciled");
     const data=await snapshot();
     writeFileSync(baseline,JSON.stringify(data),{mode:0o600,flag:"wx"});
     console.log("Seed verified:",data.docs.length,"Firestore documents;",data.userCount,"Auth accounts;",data.objects.length,"slip objects");
@@ -204,6 +213,11 @@ async function main(){
     await assert.rejects(review(paidRecover,ADMIN),{code:"failed-precondition"});
     assert.equal((await doc("transactions",paidSale.id).get()).exists,false);
     assert.equal((await doc("pending_sale_paid_open",paidSale.id).get()).exists,true);
+    assert.equal((await review(lateRequest)).status,"reconciled");
+    assert.equal((await review(latePost,ADMIN)).status,"reconciled");
+    await assert.rejects(sell(lateSale),{code:"failed-precondition",message:/กระทบยอดย้อนหลังแยกแล้ว/});
+    assert.equal((await doc("transactions",lateSale.id).get()).exists,false);
+    assert.equal((await doc("late_sale_reconciliations",lateSale.id).get()).data().grandTotal,100);
     for(const correction of [cashAdjustment,payAdjustment]){
       assert.equal((await adjust(correction)).alreadySaved,true);
       assert.equal((await adjust(approve(correction.id))).alreadySaved,true);
@@ -215,7 +229,7 @@ async function main(){
     assert.equal((await doc("barber_payouts",PAY_ID).get()).data().totalAmount,370);
     assert.equal((await doc("financial_adjustment_heads","payout_"+PAY_ID).get()).data().effectiveSatang,37500);
     assert.deepEqual(await snapshot(),expected,"Retry or forbidden mutation changed restored data");
-    console.log("Restore verified:",expected.docs.length,"Firestore documents;",expected.userCount,"Auth logins;",expected.objects.length,"slip objects; financial replays, locks, adjustments and pending-sale resolution and paid exception intact");
+    console.log("Restore verified:",expected.docs.length,"Firestore documents;",expected.userCount,"Auth logins;",expected.objects.length,"slip objects; financial replays, locks, adjustments and pending-sale resolution, paid exception and reconciled late receipt intact");
   }
   try{if(mode==="seed")await seed();else await verify();}
   finally{await db.terminate();await deleteApp(app);}

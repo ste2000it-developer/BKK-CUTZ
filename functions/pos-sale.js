@@ -134,7 +134,13 @@ async function recordPosSaleInTransaction({ tx, uid, data, now, serverTimestamp,
     const resolution = await tx.get("pending_sale_resolutions", data.id);
     const paidClaim = await tx.get("pending_sale_paid_claims", data.id);
     const paidOpen = await tx.get("pending_sale_paid_open", data.id);
+    const late = await tx.get("late_sale_reconciliations", data.id);
     const match = row => row && row.branchId === data.branchId && row.checkoutUid === uid && row.checkoutRequestHash === hash;
+    if(late){
+      if(!paidClaim||!match(paidClaim)||!match(late)||paidOpen||existing||resolution)
+        fail("failed-precondition","สถานะกระทบยอดย้อนหลังไม่สอดคล้องกัน");
+      fail("failed-precondition","บิลนี้กระทบยอดย้อนหลังแยกแล้ว กรุณาตรวจสถานะบิลค้าง");
+    }
     if (paidOpen && (!paidClaim || !match(paidOpen) || !match(paidClaim) || existing || resolution) ||
         paidClaim && (!match(paidClaim) || (!paidOpen && !existing && !resolution)))
       fail("failed-precondition", "สถานะบิลรับเงินรอกระทบยอดไม่สอดคล้องกัน");

@@ -28,7 +28,8 @@ function fixture() {
         get: async (c, id) => docs.get(c + "/" + id),
         listPendingSaleReviews: async () => [...docs.entries()].filter(([key]) => key.startsWith("pending_sale_reviews/")).map(([,row]) => row),
         listOpenPaidSales: async()=>[...docs.entries()].filter(([key])=>key.startsWith("pending_sale_paid_open/")).map(([,row])=>row),
-        listBarber: async(c,id)=>[...docs.entries()].filter(([key,row])=>key.startsWith(c+"/")&&row.barberId===id).map(([,row])=>row),
+        listBarber: async(c,id)=>[...docs.entries()].filter(([key,row])=>key.startsWith(c+"/")&&row.barberId===id).map(([key,row])=>({...row,id:key.split("/").at(-1)})),
+        listLateSales:async(start,end,cursor)=>[...docs.entries()].filter(([key,row])=>key.startsWith("late_sale_reconciliations/")&&row.dateKey>=start&&row.dateKey<=end&&(!cursor||row.dateKey>cursor.dateKey||row.dateKey===cursor.dateKey&&row.id>cursor.id)).map(([,row])=>row).sort((a,b)=>a.dateKey.localeCompare(b.dateKey)||a.id.localeCompare(b.id)).slice(0,101),
         delete(c,id){writes.push([c+"/"+id,null]);},
         set(c, id, data) { writes.push([c + "/" + id, structuredClone(data)]); },
         create(c, id, data) {
@@ -332,4 +333,94 @@ test("paid scan recovery still requires the exact slip to be verified and retain
   let checked=false;
   assert.equal((await f.review(request,"admin",async row=>{assert.deepEqual(row,bill);checked=true;})).status,"recorded");
   assert.equal(checked,true);assert.equal(f.docs.get("transactions/sale").grandTotal,120);
+});
+
+const lateInput=(patch={})=>({action:"reconcileLate",id:"sale",checkoutRequestHash:checkoutRequestHash(sale()),
+  cashHandling:"separate_cash",cashEvidence:"Original cash evidence verified",serviceEvidence:"Original service and tip verified",
+  payoutMode:"unpaid_include",payoutAdjustmentId:"",extraPaidSatang:0,payrollEvidence:"Original barber attendance verified",confirmed:true,...patch});
+const postLate=(f,patch={},uid="admin")=>f.review(lateInput(patch),uid);
+const closedLateFixture=async()=>{
+  const f=fixture();await requestReview(f);await markPaid(f);
+  f.docs.set("daily_closings/one_"+day,{branchId:"one",dateKey:day,expectedCash:0,actualCash:0,difference:0});
+  f.docs.set("barber_attendance/"+day+"_one_b",{branchId:"one",dateKey:day,barberId:"b",attended:true});
+  return f;
+};
+test("closed unrecorded paid sale reconciles once separately, preserves close and releases open index",async()=>{
+  const f=await closedLateFixture();
+  const original=structuredClone(f.docs.get("daily_closings/one_"+day));
+  const detail=await f.review({action:"inspect",id:"sale"},"admin");
+  assert.equal(detail.latePreview.allowed,true);assert.equal(detail.latePreview.paid,false);
+  await assert.rejects(postLate(f,{},"u"),{code:"permission-denied"});
+  await assert.rejects(postLate(f,{confirmed:false}),{code:"invalid-argument"});
+  await assert.rejects(postLate(f,{cashHandling:"bank_verified"}),{code:"failed-precondition"});
+  await assert.rejects(postLate(f,{payoutMode:"paid_no_difference"}),{code:"failed-precondition"});
+  assert.equal((await postLate(f)).status,"reconciled");
+  const record=structuredClone(f.docs.get("late_sale_reconciliations/sale"));
+  assert.equal(record.grandTotal,100);assert.equal(record.payoutMode,"unpaid_include");
+  assert.equal(record.reconciledByUid,"admin");assert.equal(record.checkoutUid,"u");
+  assert.equal(f.docs.has("pending_sale_paid_open/sale"),false);
+  assert.equal(f.docs.has("transactions/sale"),false);
+  assert.deepEqual(f.docs.get("daily_closings/one_"+day),original);
+  assert.equal((await postLate(f)).status,"reconciled");
+  await assert.rejects(postLate(f,{cashEvidence:"Changed evidence after approval"}),{code:"failed-precondition"});
+  assert.deepEqual(f.docs.get("late_sale_reconciliations/sale"),record);
+  assert.equal((await requestReview(f)).status,"reconciled");
+  await reject(f,sale(),"failed-precondition");
+  await assert.rejects(recoverPaid(f),{code:"failed-precondition"});
+  await assert.rejects(cancelReview(f,{disposition:"refunded"}),{code:"failed-precondition"});
+  const page=await f.review({action:"listLate",start:day,end:day,cursor:null},"admin");
+  assert.equal(page.rows.length,1);assert.equal(page.rows[0].grandTotal,100);
+  assert.deepEqual(page.rows[0].services,[{price:100}]);assert.equal(page.next,null);
+  await assert.rejects(f.review({action:"listLate",start:day,end:day,cursor:null}),{code:"permission-denied"});
+});
+test("cannot use late route on open-day normal checkout, missing attendance, or inconsistent totals",async()=>{
+  const f=fixture();await requestReview(f);await markPaid(f);
+  await assert.rejects(postLate(f),{code:"failed-precondition"});
+  f.docs.set("daily_closings/one_"+day,{branchId:"one",dateKey:day});
+  await assert.rejects(postLate(f),{code:"failed-precondition"});
+  const bad=fixture(),bill=sale({grandTotal:90});
+  await requestReview(bad,bill);await markPaid(bad,{checkoutRequestHash:checkoutRequestHash(bill),verifiedSatang:9000});
+  bad.docs.set("daily_closings/one_"+day,{branchId:"one",dateKey:day});
+  bad.docs.set("barber_attendance/"+day+"_one_b",{branchId:"one",dateKey:day,barberId:"b",attended:true});
+  await assert.rejects(postLate(bad,{checkoutRequestHash:checkoutRequestHash(bill)}),{code:"failed-precondition"});
+  assert.equal(bad.docs.has("late_sale_reconciliations/sale"),false);
+  assert.equal(bad.docs.has("pending_sale_paid_open/sale"),true);
+});
+const payoutKey="2027-01-01",payoutId=payoutKey+"_b",adjId="12345678-1234-4123-8123-123456789abc";
+test("paid cycle requires matching approved payout adjustment or explicit verified zero difference",async()=>{
+  const f=await closedLateFixture();
+  const receipt={barberId:"b",payoutCycleId:payoutKey,payoutDate:payoutKey,status:"paid",totalAmount:400,transactionIds:["other"]};
+  f.docs.set("barber_payouts/"+payoutId,receipt);
+  await assert.rejects(postLate(f),{code:"failed-precondition"});
+  const patch={payoutMode:"paid_adjustment",payoutAdjustmentId:adjId,extraPaidSatang:5000,payrollEvidence:"Actual 50 baht supplementary payout verified"};
+  await assert.rejects(postLate(f,patch),{code:"failed-precondition"});
+  const key="payout_"+payoutId;
+  const adj={id:adjId,targetType:"payout",targetId:payoutId,targetKey:key,subjectId:"b",dateKey:payoutKey,
+    originalSatang:40000,expectedVersion:0,beforeSatang:40000,afterSatang:45000,deltaSatang:5000,evidenceRef:"other-case"};
+  f.docs.set("financial_adjustments/"+adjId,adj);
+  f.docs.set("financial_adjustment_decisions/"+adjId,{id:adjId,targetKey:key,decision:"approved",version:1});
+  f.docs.set("financial_adjustment_heads/"+key,{targetId:payoutId,lastAdjustmentId:adjId,version:1,effectiveSatang:45000});
+  await assert.rejects(postLate(f,patch),{code:"failed-precondition"});
+  f.docs.set("financial_adjustments/"+adjId,{...adj,evidenceRef:"late-sale:sale"});
+  await assert.rejects(postLate(f,{...patch,extraPaidSatang:4999}),{code:"failed-precondition"});
+  f.docs.set("late_sale_payout_links/"+adjId,{billId:"other"});
+  await assert.rejects(postLate(f,patch),{code:"failed-precondition"});
+  f.docs.delete("late_sale_payout_links/"+adjId);
+  assert.equal((await postLate(f,patch)).status,"reconciled");
+  assert.equal(f.docs.get("late_sale_payout_links/"+adjId).billId,"sale");
+  assert.equal(f.docs.get("late_sale_reconciliations/sale").payoutMode,"paid_adjustment");
+  assert.deepEqual(f.docs.get("barber_payouts/"+payoutId),receipt);
+  const zero=await closedLateFixture();zero.docs.set("barber_payouts/"+payoutId,receipt);
+  assert.equal((await postLate(zero,{payoutMode:"paid_no_difference",payrollEvidence:"Checked guarantee already covers the service"})).status,"reconciled");
+  assert.equal(zero.docs.get("late_sale_reconciliations/sale").extraPaidSatang,0);
+});
+test("late posting vs full refund cannot both win",async()=>{
+  for(const order of ["late","refund"]){
+    const f=await closedLateFixture();
+    const refund=()=>cancelReview(f,{disposition:"refunded",reason:"Full refund verified"});
+    const jobs=order==="late"?[postLate(f),refund()]:[refund(),postLate(f)];
+    assert.equal((await Promise.allSettled(jobs)).filter(r=>r.status==="fulfilled").length,1);
+    assert.notEqual(f.docs.has("late_sale_reconciliations/sale"),f.docs.has("pending_sale_resolutions/sale"));
+    assert.equal(f.docs.has("pending_sale_paid_open/sale"),false);
+  }
 });

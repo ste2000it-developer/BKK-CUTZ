@@ -1,5 +1,6 @@
 "use strict";
 const { fail } = require("./cash-day");
+const { FieldPath }=require("firebase-admin/firestore");
 
 // All reads and the original sale's creation share one server transaction.
 function createSaleStore(db) {
@@ -16,6 +17,13 @@ function createSaleStore(db) {
       listOpenPaidSales: async () => {
         const result = await transaction.get(db.collection("pending_sale_paid_open").orderBy("confirmedAt","desc").limit(101));
         return result.docs.map(row => ({...row.data(),id:row.id}));
+      },
+      listLateSales: async(start,end,cursor)=>{
+        let query=db.collection("late_sale_reconciliations").where("dateKey",">=",start).where("dateKey","<=",end)
+          .orderBy("dateKey").orderBy(FieldPath.documentId()).limit(101);
+        if(cursor)query=query.startAfter(cursor.dateKey,cursor.id);
+        const result=await transaction.get(query);
+        return result.docs.map(row=>({...row.data(),id:row.id}));
       },
       listDay: async (collection, branchId, dateKey) => {
         const result = await transaction.get(db.collection(collection).where("branchId", "==", branchId).where("dateKey", "==", dateKey));
