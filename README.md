@@ -67,3 +67,5 @@ Follow [the recovery runbook](ops/disaster-recovery.md). The automated test expo
 Phase 9 integrated workflow rehearsal: [Acceptance check](ops/acceptance-check.md).
 
 Phase 10: [Release readiness, cutover, and rollback](ops/release-readiness.md).
+
+Phase 11: [Browser QA and interrupted checkout recovery](ops/browser-rehearsal.md).

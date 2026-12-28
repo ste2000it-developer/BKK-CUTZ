@@ -5,8 +5,8 @@ import { calculatePosServiceTotal } from "../../../shared/domain/pos-services";
 import { createPaymentAttempt } from "./submit-payment";
 import { BackButton } from "../../../shared/components/BackButton";
 
-export function PaymentPage({ branch, checkout, onCancel, onSuccess, onBusy, onScanChange }: {
-  branch: PosBranch; checkout: Checkout; onCancel: () => void; onSuccess: (transaction: PosTransaction) => void; onBusy: (busy: boolean) => void; onScanChange: (scan: boolean) => void;
+export function PaymentPage({ branch, checkout, onCancel, onSuccess, onBusy, onScanChange, onBeforeSave }: {
+  branch: PosBranch; checkout: Checkout; onCancel: () => void; onSuccess: (transaction: PosTransaction) => void; onBusy: (busy: boolean) => void; onScanChange: (scan: boolean) => void; onBeforeSave: (transaction: PosTransaction) => void;
 }) {
   const [scan, setScan] = useState(false);
   const [tipOpen, setTipOpen] = useState(false);
@@ -32,7 +32,7 @@ export function PaymentPage({ branch, checkout, onCancel, onSuccess, onBusy, onS
     if (busy.current) return;
     if (method === "scan" && !file) { setError("กรุณาถ่ายรูปสลิปก่อนยืนยันการชำระเงิน"); return; }
     busy.current = true; setPending(true); onBusy(true); setError(""); setLocked(true);
-    attempt.current ??= createPaymentAttempt(branch, checkout);
+    attempt.current ??= createPaymentAttempt(branch, checkout, undefined, onBeforeSave);
     try {
       const transaction = await attempt.current(method, tip, file, () => live.current);
       if (live.current) onSuccess(transaction);

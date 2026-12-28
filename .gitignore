@@ -7,3 +7,7 @@ firebase-export-*/
 firebase-debug.log
 firebase-debug.*.log
 *-debug.log
+
+/browser-dist/
+/playwright-report/
+/test-results/

@@ -54,6 +54,16 @@ describe("payment contract", () => {
       metadata: { transactionId: result.id, branchId: "b", barberId: "a", barberName: "Barber", serviceTotal: 100, tipAmount: 20, grandTotal: 120, paymentMethod: "scan", createdAt: result.createdAt } }));
     await f.attempt("scan", 20, f.file, () => true); expect(f.deps.save).toHaveBeenCalledTimes(2);
   });
+  it("does not call server until the frozen journal write succeeds", async () => {
+    const f=fixture();
+    const journal=vi.fn<(tx: ReturnType<typeof makeTransaction>)=>void>().mockImplementationOnce(()=>{throw new Error("storage unavailable");});
+    const attempt=createPaymentAttempt(branch,checkout,f.deps,journal);
+    await expect(attempt("cash",0,null,()=>true)).rejects.toThrow("storage unavailable");
+    expect(f.deps.save).not.toHaveBeenCalled();
+    const saved=await attempt("cash",0,null,()=>true);
+    expect(journal.mock.calls[0][0]).toEqual(saved);
+    expect(f.deps.save).toHaveBeenCalledOnce();
+  });
   it("does not upload or write after unmount during compression and guards concurrent submits", async () => {
     const f = fixture(); let live = true; let finish!: (blob: Blob) => void;
     f.deps.compress.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));

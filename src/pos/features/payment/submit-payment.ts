@@ -8,7 +8,7 @@ type Dependencies = { compress: typeof compressSlipImage; upload: typeof uploadP
 const dependencies: Dependencies = { compress: compressSlipImage, upload: uploadPaymentSlip, save: savePosTransaction };
 
 /** Keeps one ID for retries; all persistence belongs to the branch captured at checkout. */
-export function createPaymentAttempt(branch: PosBranch, checkout: Checkout, deps = dependencies) {
+export function createPaymentAttempt(branch: PosBranch, checkout: Checkout, deps = dependencies, beforeSave?: (transaction: PosTransaction) => void) {
   let transaction: PosTransaction | null = null;
   let pending = false;
   let completed = false;
@@ -33,6 +33,7 @@ export function createPaymentAttempt(branch: PosBranch, checkout: Checkout, deps
         assertLive();
       }
       assertLive();
+      beforeSave?.(transaction);
       await deps.save(transaction);
       completed = true;
       assertLive();
