@@ -19,7 +19,7 @@ function scan(root) {
       if(item.isDirectory()) {walk(absolute,path+"/");continue;}
       if(!item.isFile()) throw new Error("Artifact contains non-file: "+path);
       if(path===MARKER) continue;
-      if (/(?:^|\/)(?:\.env(?:\.|$)|\.git(?:\/|$)|node_modules(?:\/|$))|\.(?:rules|tsx?|pem|key)$/i.test(path))
+      if (/(?:^|\/)(?:\.env(?:\.|$)|\.git(?:\/|$)|\.github(?:\/|$)|node_modules(?:\/|$))|\.(?:rules|tsx?|pem|key)$/i.test(path))
         throw new Error("Unexpected source or credential-shaped file: "+path);
       const data=readFileSync(absolute);
       files.push({path,bytes:data.length,sha256:digest(data)});

@@ -35,6 +35,8 @@ test("rejects raw TypeScript and credential-shaped files",t=>{
   const dir=fixture(t);writeFileSync(join(dir,".env.local"),"FAKE=unused");
   assert.throws(()=>buildManifest(dir,sha,project),/Unexpected source/);
   rmSync(join(dir,".env.local"));
+  mkdirSync(join(dir,".github"));writeFileSync(join(dir,".github/extra"),"unexpected");
+  assert.throws(()=>buildManifest(dir,sha,project),/Unexpected source/);rmSync(join(dir,".github"),{recursive:true});
   writeFileSync(join(dir,"admin.html"),'<script type="module" src="/src/admin/main.tsx"></script>');
   assert.throws(()=>buildManifest(dir,sha,project),/uncompiled module/);
 });

@@ -7,7 +7,7 @@
 - ทุก commit ทดสอบ TypeScript, app, server, Firestore, recovery, workflow POS/Admin และ release preflight โดยไม่ deploy. เพิ่มการทดสอบบน `main` สำหรับ commit ที่จะเผยแพร่จริงด้วย
 - Workflow เผยแพร่ที่เสนอใน draft เปลี่ยนจาก auto deploy หลัง push เป็น manual dispatch เท่านั้น. ต้องเลือก main, กรอก SHA เต็มที่ตรงกับ workflow/checkout/main ล่าสุด, project ID และ bucket ที่ตรงกับตัวแปรของ build, ระบุอ้างอิงเอกสาร cutover และยืนยัน Backend พร้อมแล้ว
 - ตรวจ GitHub Pages API ว่าใช้ GitHub Actions ไม่ใช่ branch publishing; ตรวจ CI push run ล่าสุดของ SHA เดียวกันและทุก job ที่จำเป็นผ่านจริง ไม่ใช้ผล green ของ commit เก่า ไม่ยอมรับ skip/failure/pending และตรวจซ้ำก่อน publish. ไม่มีข้อยกเว้นสำหรับ security failures
-- สร้าง `dist/release-info.json` ระบุ source SHA, project ID และ SHA-256/ขนาดของทุกไฟล์ build (ยกเว้นตัว manifest) ตรวจ POS/Admin HTML ชี้ compiled asset ที่มีอยู่และไฟล์ PWA; ปฏิเสธ raw source, symlink หรือไฟล์ credential-shaped ที่ตรวจพบ. Manifest ช่วยตรวจ version และความครบถ้วน ไม่ใช่ cryptographic signature หรือหลักฐานว่า backend พร้อม
+- สร้าง `dist/release-info.json` ระบุ source SHA, project ID และ SHA-256/ขนาดของทุกไฟล์ build (ยกเว้นตัว manifest) ตรวจ POS/Admin HTML ชี้ compiled asset ที่มีอยู่และไฟล์ PWA; ปฏิเสธ raw source, symlink หรือไฟล์ credential-shaped ที่ตรวจพบ. Manifest ช่วยตรวจ version และความครบถ้วน ไม่ใช่ cryptographic signature หรือหลักฐานว่า backend พร้อม. Workflow เสนอเก็บ Pages artifact ของ release ที่อนุมัติ 30 วัน ภายใต้ retention policy ของ repo; ต้องดาวน์โหลดเก็บในคลังที่ได้รับอนุญาตสำหรับ rollback ระยะยาว ไม่ใช่ backup ข้อมูลร้าน
 - ไม่ส่ง fixture และ integration/unit tests ของ Functions ไปใน Firebase upload จาก `firebase.json`; ไม่แก้ handler หรือสูตรการเงิน. CI ใช้ config สังเคราะห์และไม่มีสิทธิ์ deploy
 
 ## 2. Checklist ก่อน merge (ทุกข้อยังรอหลักฐานจริง)
@@ -28,6 +28,11 @@
 RFID ถูกพักตามที่เจ้าของขอ: อย่าแก้ firmware/device ใน Phase นี้. การอ่าน PIN ใน client และ anonymous RFID write ยังเป็นความเสี่ยง ไม่ถือว่าผ่าน release. ถ้ายังไม่พร้อมแก้ ให้ระบบเดิมทำงานต่อและเก็บ PR เป็น draft.
 
 **ก่อน merge:** Workflow ใน draft ยังไม่ได้เปิดใช้งานที่ main. ระบบเผยแพร่เดิมบน main และ Pages settings สามารถทำงานได้เอง; ห้ามสมมติว่า draft gate หยุด publisher เดิม. ตรวจแหล่งเผยแพร่และปรับ Settings เฉพาะหลังเจ้าของอนุมัติ เพราะการตั้งค่า branch source อาจเผยแพร่ทันทีจาก push/merge.
+
+### ข้อมูลอ้างอิง baseline จาก GitHub (ตรวจ 28 ธ.ค. 2026)
+
+- main SHA: `e3b2dd1594ee17b0c85269a470c4f6ee65e8cf57`; [งาน build/deploy เดิม](https://github.com/ste2000it-developer/BKK-CUTZ/actions/runs/45552522294) รายงาน build และ deploy สำเร็จ แต่ยังไม่ได้ตรวจเวอร์ชันที่เสิร์ฟจริงหรือเทียบ Firebase รุ่นที่ใช้งาน
+- รายการ artifacts ของ run ดังกล่าวไม่ส่งคืน artifact ให้ตรวจ จึงยังไม่พิสูจน์ว่าสามารถดาวน์โหลดแพ็กเกจเดิมได้. การเพิ่ม retention 30 วันใน draft ไม่กู้ artifact ในอดีต. เก็บคู่ app/Backend เดิมที่ใช้งานจริงแยกก่อน cutover
 
 ## 3. ลำดับการเตรียม staging (รออนุมัติ project และค่าใช้จ่าย)
 
