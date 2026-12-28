@@ -54,6 +54,8 @@ async function closeStore({ uid, data, db, now = () => new Date(), serverTimesta
     currentDate(data.dateKey, now);
     await activeBarber(tx, data.closerId, data.closerName, data.branchId, data.dateKey);
     const rows = collection => tx.listDay(collection, data.branchId, data.dateKey);
+    if ((await rows("pending_sale_paid_open")).length)
+      fail("failed-precondition", "มีบิลที่รับเงินแล้วรอกระทบยอด กรุณาให้แอดมินจัดการก่อนปิดร้าน");
     const sales = await rows("transactions"), expenses = await rows("shop_expenses"), tips = await rows("barber_advances");
     const summary = summarize(data.branchId, data.dateKey, sales, expenses, tips);
     if (!sameSummary(summary, data.summary)) fail("failed-precondition", "รายการเงินสดเปลี่ยนแล้ว กรุณาย้อนกลับและเปิดสรุปใหม่");

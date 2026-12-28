@@ -13,6 +13,10 @@ function createSaleStore(db) {
         const result = await transaction.get(db.collection("pending_sale_reviews").orderBy("reportedAt", "desc").limit(50));
         return result.docs.map(row => ({ ...row.data(), id: row.id }));
       },
+      listOpenPaidSales: async () => {
+        const result = await transaction.get(db.collection("pending_sale_paid_open").orderBy("confirmedAt","desc").limit(101));
+        return result.docs.map(row => ({...row.data(),id:row.id}));
+      },
       listDay: async (collection, branchId, dateKey) => {
         const result = await transaction.get(db.collection(collection).where("branchId", "==", branchId).where("dateKey", "==", dateKey));
         return result.docs.map(row => ({ ...row.data(), id: row.id }));

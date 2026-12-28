@@ -106,3 +106,14 @@ test("prior advance carryover is included, not silently discarded",async()=>{
   await f.run(receipt);
   assert.equal(f.docs.get("barber_payouts/"+id).previousAdvanceCarryoverAmount,150);
 });
+
+test("verified paid unresolved bill prevents payout for unsettled cycle until cleared",async()=>{
+  const f=fixture(),receipt=await preview();
+  f.docs.set("pending_sale_paid_open/pending",{barberId,branchId:"one",dateKey:day,grandTotal:100});
+  await assert.rejects(f.run(receipt),{code:"failed-precondition"});
+  assert.equal(f.docs.has("barber_payouts/"+id),false);
+  f.docs.delete("pending_sale_paid_open/pending");
+  assert.equal((await f.run(receipt)).alreadySaved,false);
+  f.docs.set("pending_sale_paid_open/late",{barberId,branchId:"one",dateKey:day,grandTotal:100});
+  assert.equal((await f.run(receipt)).alreadySaved,true);
+});

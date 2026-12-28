@@ -144,3 +144,15 @@ test("owner advance and status-only settlement do not alter closed till totals",
   assert.equal(f.docs.get("daily_closings/"+dayId).cashTipWithdrawals,10);
   await reject(f.mutate({action:"saveAdvance",record:advance({status:"cancelled"})},"admin"),"failed-precondition");
 });
+
+test("unresolved verified paid bill blocks fresh close, without editing the existing receipt",async()=>{
+  const f=fixture();
+  f.docs.set("pending_sale_paid_open/pending",{...scope,barberId,grandTotal:100});
+  await reject(f.close(),"failed-precondition");
+  assert.equal(f.docs.has("daily_closings/"+dayId),false);
+  f.docs.delete("pending_sale_paid_open/pending");
+  assert.equal((await f.close()).alreadyClosed,false);
+  f.docs.set("pending_sale_paid_open/late",{...scope,barberId,grandTotal:100});
+  assert.equal((await f.close()).alreadyClosed,true);
+  assert.equal(f.docs.get("daily_closings/"+dayId).expectedCash,0);
+});

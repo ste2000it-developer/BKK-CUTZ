@@ -15,7 +15,7 @@ const { adjustFinance }=require("./financial-adjustments");
 const COLLECTIONS=["users","branches","barbers","services","barber_presence","barber_attendance","transactions",
   "shop_expenses","barber_advances","daily_closings","cash_day_guards","cash_mutation_audit","barber_payouts",
   "payout_source_guards","financial_adjustments","financial_adjustment_decisions","financial_adjustment_heads",
-  "pending_sale_reviews","pending_sale_resolutions",
+  "pending_sale_reviews","pending_sale_resolutions","pending_sale_payloads","pending_sale_paid_claims","pending_sale_paid_open",
   "admin_notifications","admin_push_devices","reader_scans","reader_results"];
 const DAY="2026-12-10", PAY_DATE="2026-12-16", BRANCH="recovery-branch", BARBER="recovery-barber",
   ADMIN="recovery-admin", CASHIER="recovery-cashier", SERVICE="recovery-cut", BRANCH_NAME="Recovery Example",
@@ -38,6 +38,11 @@ const pendingSale={...sale(),id:"recovery-pending-sale"};
 const pendingRequest={action:"request",sale:pendingSale};
 const pendingCancel={action:"cancel",id:pendingSale.id,checkoutRequestHash:checkoutRequestHash(pendingSale),
   disposition:"not_received",reason:"Demo recovery: no payment was received",confirmed:true};
+const paidSale={...sale(),id:"recovery-paid-unrecorded"};
+const paidRequest={action:"request",sale:paidSale};
+const paidMark={action:"markPaid",id:paidSale.id,checkoutRequestHash:checkoutRequestHash(paidSale),
+  verifiedSatang:10000,evidence:"Demo received money, closed receipt remains unchanged",confirmed:true};
+const paidRecover={action:"recoverPaid",id:paidSale.id,checkoutRequestHash:checkoutRequestHash(paidSale)};
 const expense={id:"recovery-expense",...common,amount:20,reason:"Demo supplies",note:"",createdAt:dayNow.toISOString(),source:"pos"};
 const tip={...expense,id:"recovery-tip",amount:10,reason:"",type:"tip",status:"active",createdByUid:CASHIER,createdByEmail:""};
 const advance={...expense,id:"recovery-advance",branchId:"",branchName:"",amount:50,reason:"Demo advance",source:"admin",
@@ -157,6 +162,10 @@ async function main(){
     await mutate({action:"saveAdvance",record:advance},ADMIN);
     assert.equal((await closeStore({...params(),data:closing})).alreadyClosed,false);
     assert.equal((await pay()).alreadySaved,false);
+    // Historical paid exception is recorded separately AFTER existing close/payout.
+    assert.equal((await review(paidRequest)).status,"pending");
+    assert.equal((await review(paidMark,ADMIN)).status,"paid_pending");
+    await assert.rejects(sell(paidSale),{code:"failed-precondition",message:/แอดมินรับช่วงบิล/});
     for(const correction of [cashAdjustment,payAdjustment]){
       assert.equal((await adjust(correction)).alreadySaved,false);
       assert.equal((await adjust(approve(correction.id))).alreadySaved,false);
@@ -189,6 +198,12 @@ async function main(){
     assert.equal((await doc("transactions",pendingSale.id).get()).exists,false);
     assert.equal((await closeStore({...params(),data:closing})).alreadyClosed,true);
     assert.equal((await pay()).alreadySaved,true);
+    assert.equal((await review(paidRequest)).status,"paid_pending");
+    assert.equal((await review(paidMark,ADMIN)).status,"paid_pending");
+    await assert.rejects(sell(paidSale),{code:"failed-precondition",message:/แอดมินรับช่วงบิล/});
+    await assert.rejects(review(paidRecover,ADMIN),{code:"failed-precondition"});
+    assert.equal((await doc("transactions",paidSale.id).get()).exists,false);
+    assert.equal((await doc("pending_sale_paid_open",paidSale.id).get()).exists,true);
     for(const correction of [cashAdjustment,payAdjustment]){
       assert.equal((await adjust(correction)).alreadySaved,true);
       assert.equal((await adjust(approve(correction.id))).alreadySaved,true);
@@ -200,7 +215,7 @@ async function main(){
     assert.equal((await doc("barber_payouts",PAY_ID).get()).data().totalAmount,370);
     assert.equal((await doc("financial_adjustment_heads","payout_"+PAY_ID).get()).data().effectiveSatang,37500);
     assert.deepEqual(await snapshot(),expected,"Retry or forbidden mutation changed restored data");
-    console.log("Restore verified:",expected.docs.length,"Firestore documents;",expected.userCount,"Auth logins;",expected.objects.length,"slip objects; financial replays, locks, adjustments and pending-sale resolution intact");
+    console.log("Restore verified:",expected.docs.length,"Firestore documents;",expected.userCount,"Auth logins;",expected.objects.length,"slip objects; financial replays, locks, adjustments and pending-sale resolution and paid exception intact");
   }
   try{if(mode==="seed")await seed();else await verify();}
   finally{await db.terminate();await deleteApp(app);}

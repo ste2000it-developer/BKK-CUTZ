@@ -329,7 +329,7 @@ test("a closed day cannot be reactivated by branch attendance or presence writes
 });
 
 test("pending sale reviews and cancellation tombstones are callable-only for all client roles", async () => {
-  const names=["pending_sale_reviews","pending_sale_resolutions"];
+  const names=["pending_sale_reviews","pending_sale_resolutions","pending_sale_payloads","pending_sale_paid_claims","pending_sale_paid_open"];
   await env.withSecurityRulesDisabled(async context=>{
     const db=context.firestore();
     await Promise.all(names.map(name=>setDoc(doc(db,name,"fixture"),{id:"fixture",branchId:"one",checkoutUid:"branch-one"})));

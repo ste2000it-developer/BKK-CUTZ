@@ -163,15 +163,7 @@ exports.pushAdminAttendance = onCall({ region: "asia-southeast1" }, async (reque
 });
 
 
-// Only this callable can create sales after the matching rules are deployed.
-exports.recordPosSale = onCall({ region: "asia-southeast1" }, async (request) => {
-  try {
-    return await recordPosSale({
-      uid: request.auth?.uid,
-      data: request.data,
-      serverTimestamp: () => FieldValue.serverTimestamp(),
-      db: createSaleStore(db),
-      verifySlip: async (sale) => {
+async function verifySaleSlip(sale) {
         let metadata;
         try {
           [metadata] = await getStorage().bucket().file(sale.slipStoragePath).getMetadata();
@@ -182,7 +174,17 @@ exports.recordPosSale = onCall({ region: "asia-southeast1" }, async (request) =>
           throw error;
         }
         validateSlipMetadata(sale, metadata);
-      },
+      }
+
+// All sale creation follows the trusted canonical transaction.
+exports.recordPosSale = onCall({ region: "asia-southeast1" }, async (request) => {
+  try {
+    return await recordPosSale({
+      uid: request.auth?.uid,
+      data: request.data,
+      serverTimestamp: () => FieldValue.serverTimestamp(),
+      db: createSaleStore(db),
+      verifySlip: verifySaleSlip,
     });
   } catch (error) {
     if (error instanceof SaleError || error instanceof CashDayError) throw new HttpsError(error.code, error.message);
@@ -217,10 +219,10 @@ exports.reviewPendingPosSale = onCall({ region: "asia-southeast1" }, async (requ
   try {
     return await reviewPendingPosSale({
       uid: request.auth?.uid, data: request.data, db: createSaleStore(db),
-      serverTimestamp: () => FieldValue.serverTimestamp(),
+      serverTimestamp: () => FieldValue.serverTimestamp(), verifySlip: verifySaleSlip,
     });
   } catch (error) {
-    if (error instanceof SaleError) throw new HttpsError(error.code, error.message);
+    if (error instanceof SaleError || error instanceof CashDayError) throw new HttpsError(error.code, error.message);
     console.error("reviewPendingPosSale failed", error);
     throw new HttpsError("internal", "ยังตรวจสอบบิลไม่ได้ กรุณาลองใหม่");
   }

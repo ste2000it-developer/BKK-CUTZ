@@ -28,7 +28,7 @@ export function PosWorkspace({ branch }: { branch: PosBranch }) {
   const recovering = useRef(false);
   const [recoveryError, setRecoveryError] = useState("");
   const [reviewMessage, setReviewMessage] = useState("");
-  const [reviewed, setReviewed] = useState<{ sale: PosTransaction; status: "cancelled" | "voided" } | null>(null);
+  const [reviewed, setReviewed] = useState<{ sale: PosTransaction; status: "cancelled" | "voided" | "paid_pending" } | null>(null);
   const pendingSale = journal.sale;
   const journalBlocked = Boolean(pendingSale || journal.error);
   useEffect(() => {
@@ -165,8 +165,8 @@ export function PosWorkspace({ branch }: { branch: PosBranch }) {
       {recoveryError && <div className="error-box" role="alert">{recoveryError}</div>}
       {reviewMessage && <p role="status">{reviewMessage}</p>}
       {reviewed?.sale.id === pendingSale.id ? <>
-        <p role="status">{reviewed.status === "cancelled" ? "แอดมินอนุมัติยกเลิกบิลค้างแล้ว (ไม่มีการบันทึกยอดขาย)" : "บิลที่บันทึกไว้ถูกยกเลิกแล้ว"}</p>
-        <button className="primary-button" disabled={busy || Boolean(journal.error)} onClick={finishReviewedSale}>รับทราบ / ปิดรายการค้าง</button>
+        <p role="status">{reviewed.status === "paid_pending" ? "แอดมินรับช่วงบิลที่รับเงินจริงแล้ว — ยังไม่บันทึกยอดขาย ห้ามรับเงินซ้ำ" : reviewed.status === "cancelled" ? "แอดมินอนุมัติยกเลิกบิลค้างแล้ว (ไม่มีการบันทึกยอดขาย)" : "บิลที่บันทึกไว้ถูกยกเลิกแล้ว"}</p>
+        <button className="primary-button" disabled={busy || Boolean(journal.error)} onClick={finishReviewedSale}>{reviewed.status === "paid_pending" ? "รับทราบ / ส่งต่อแอดมิน" : "รับทราบ / ปิดรายการค้าง"}</button>
       </> : <>
         <button className="primary-button" disabled={busy || Boolean(journal.error)} onClick={() => void recoverSale()}>{busy ? "กำลังตรวจสอบ..." : "ตรวจสอบ / บันทึกบิลเดิม"}</button>
         <button className="secondary-button" disabled={busy || Boolean(journal.error)} onClick={() => void checkReview()}>ส่งให้แอดมิน / ตรวจสถานะ</button>

@@ -116,8 +116,13 @@ function deriveLine(line, service, group, preceding) {
 async function recordPosSale({ uid, data, db, now = () => new Date(), serverTimestamp, verifySlip }) {
   if (!uid) fail("unauthenticated", "กรุณาเข้าสู่ระบบก่อนบันทึกการขาย");
   validateRequest(data);
-  const hash = checkoutRequestHash(data);
-  return db.run(async (tx) => {
+  return db.run(tx => recordPosSaleInTransaction({ tx, uid, data, now, serverTimestamp, verifySlip }));
+}
+
+// Called only by trusted server operations; client callable never accepts recoveryAdminUid.
+async function recordPosSaleInTransaction({ tx, uid, data, now, serverTimestamp, verifySlip, recoveryAdminUid }) {
+    validateRequest(data);
+    const hash = checkoutRequestHash(data);
     const user = await tx.get("users", uid);
     if (!user || user.active !== true || user.role !== "branch" || user.branchId !== data.branchId)
       fail("permission-denied", "บัญชีนี้ไม่มีสิทธิ์บันทึกยอดขายสาขานี้");
@@ -127,6 +132,17 @@ async function recordPosSale({ uid, data, db, now = () => new Date(), serverTime
     // Reading the resolution and receipt in the same transaction makes approval
     // and a delayed checkout mutually exclusive, including concurrent retries.
     const resolution = await tx.get("pending_sale_resolutions", data.id);
+    const paidClaim = await tx.get("pending_sale_paid_claims", data.id);
+    const paidOpen = await tx.get("pending_sale_paid_open", data.id);
+    const match = row => row && row.branchId === data.branchId && row.checkoutUid === uid && row.checkoutRequestHash === hash;
+    if (paidOpen && (!paidClaim || !match(paidOpen) || !match(paidClaim) || existing || resolution) ||
+        paidClaim && (!match(paidClaim) || (!paidOpen && !existing && !resolution)))
+      fail("failed-precondition", "สถานะบิลรับเงินรอกระทบยอดไม่สอดคล้องกัน");
+    if (recoveryAdminUid) {
+      const admin = await tx.get("users", recoveryAdminUid);
+      if (!admin || admin.active !== true || admin.role !== "admin" || !match(paidClaim))
+        fail("permission-denied", "บัญชีนี้ไม่มีสิทธิ์บันทึกบิลที่รับเงินแล้ว");
+    }
     if (resolution) fail("failed-precondition", "แอดมินอนุมัติยกเลิกบิลค้างนี้แล้ว กรุณาตรวจสถานะบิลค้าง");
     if (existing) {
       if (existing.branchId !== data.branchId || existing.checkoutRequestHash !== hash || existing.checkoutUid !== uid)
@@ -134,6 +150,8 @@ async function recordPosSale({ uid, data, db, now = () => new Date(), serverTime
       if (isVoidedSale(existing)) fail("failed-precondition", "บิลนี้ถูกยกเลิกแล้ว กรุณาตรวจสถานะบิลค้าง");
       return { id: data.id, alreadySaved: true };
     }
+    if (paidClaim && !recoveryAdminUid)
+      fail("failed-precondition", "แอดมินรับช่วงบิลที่รับเงินแล้ว กรุณาตรวจสถานะบิลค้าง");
     if (data.dateKey !== bangkokDate(now())) fail("failed-precondition", "วันที่บิลไม่ตรงกับวันทำการปัจจุบัน");
     if (branch.serviceGroup !== data.serviceGroup || (branch.name || data.branchId) !== data.branchName) changed();
     const day = await readDay(tx, data.branchId, data.dateKey);
@@ -156,15 +174,16 @@ async function recordPosSale({ uid, data, db, now = () => new Date(), serverTime
         cents(data.grandTotal) !== cents(grandTotal)) changed();
     if (data.paymentMethod === "scan") await verifySlip(data);
     if (data.dateKey !== bangkokDate(now())) fail("failed-precondition", "วันที่บิลไม่ตรงกับวันทำการปัจจุบัน");
-    const payoutGuards = await readUnpaidSources(tx, [data]);
+    const payoutGuards = await readUnpaidSources(tx, [data], { legacyCheck: Boolean(recoveryAdminUid) });
     touchDay(tx, day, serverTimestamp);
     for (const guard of payoutGuards) touchPayoutGuard(tx, guard, serverTimestamp);
     tx.create("transactions", data.id, {
       ...data, services, serviceTotal, total: serviceTotal, grandTotal,
       createdAtServer: serverTimestamp(), checkoutRequestHash: hash, checkoutUid: uid,
+      ...(recoveryAdminUid ? { recoveredByUid: recoveryAdminUid, recoveredAt: serverTimestamp() } : {}),
     });
+    if (recoveryAdminUid) tx.delete("pending_sale_paid_open", data.id);
     return { id: data.id, alreadySaved: false };
-  });
 }
 
 function validateSlipMetadata(data, metadata) {
@@ -176,5 +195,5 @@ function validateSlipMetadata(data, metadata) {
     fail("failed-precondition", "ไฟล์สลิปไม่ตรงกับรายการขาย กรุณาตรวจสอบสลิป");
   }
 }
-module.exports = { recordPosSale, validateSlipMetadata, SaleError, MAX_SERVICES, bangkokDate, validateRequest, checkoutRequestHash, isVoidedSale };
+module.exports = { recordPosSale, recordPosSaleInTransaction, validateSlipMetadata, SaleError, MAX_SERVICES, bangkokDate, validateRequest, checkoutRequestHash, isVoidedSale };
 

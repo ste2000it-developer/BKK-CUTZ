@@ -27,13 +27,16 @@ function fixture() {
       const value = await fn({
         get: async (c, id) => docs.get(c + "/" + id),
         listPendingSaleReviews: async () => [...docs.entries()].filter(([key]) => key.startsWith("pending_sale_reviews/")).map(([,row]) => row),
+        listOpenPaidSales: async()=>[...docs.entries()].filter(([key])=>key.startsWith("pending_sale_paid_open/")).map(([,row])=>row),
+        listBarber: async(c,id)=>[...docs.entries()].filter(([key,row])=>key.startsWith(c+"/")&&row.barberId===id).map(([,row])=>row),
+        delete(c,id){writes.push([c+"/"+id,null]);},
         set(c, id, data) { writes.push([c + "/" + id, structuredClone(data)]); },
         create(c, id, data) {
           const key = c + "/" + id;
           assert.ok(!docs.has(key)); writes.push([key, structuredClone(data)]);
         },
       });
-      for (const [key, data] of writes) docs.set(key, data);
+      for (const [key, data] of writes) {if(data===null)docs.delete(key);else docs.set(key,data);}
       return value;
     });
     queue = result.catch(() => {});
@@ -43,7 +46,7 @@ function fixture() {
   const run = (data = sale(), override = {}) => recordPosSale({
     uid: "u", data, db, now: () => time, serverTimestamp: () => "SERVER_TIME", verifySlip, ...override,
   });
-  const review = (data, uid = "u") => reviewPendingPosSale({ uid, data, db, serverTimestamp: () => "SERVER_TIME" });
+  const review = (data, uid = "u", verify = verifySlip) => reviewPendingPosSale({ uid, data, db, now:()=>time, verifySlip:verify, serverTimestamp: () => "SERVER_TIME" });
   return { run, docs, review };
 }
 const reject = (f, data, code, overrides) => assert.rejects(f.run(data, overrides), { code });
@@ -240,4 +243,93 @@ test("concurrent cancellation and checkout: only one outcome can be committed",a
     assert.equal(results.filter(r=>r.status==="fulfilled").length,1);
     assert.notEqual(f.docs.has("transactions/sale"),f.docs.has("pending_sale_resolutions/sale"));
   }
+});
+
+const markPaid=(f,patch={},uid="admin")=>f.review({action:"markPaid",id:"sale",checkoutRequestHash:checkoutRequestHash(sale()),
+  verifiedSatang:10000,evidence:"Cash receipt checked by admin",confirmed:true,...patch},uid);
+const recoverPaid=(f,patch={},uid="admin")=>f.review({action:"recoverPaid",id:"sale",checkoutRequestHash:checkoutRequestHash(sale()),...patch},uid);
+test("paid handoff requires exact verified amount, authenticated Admin, immutable frozen payload and evidence",async()=>{
+  const f=fixture();await requestReview(f);
+  await assert.rejects(markPaid(f,{},"u"),{code:"permission-denied"});
+  await assert.rejects(markPaid(f,{verifiedSatang:9999}),{code:"failed-precondition"});
+  await assert.rejects(markPaid(f,{confirmed:false}),{code:"invalid-argument"});
+  await assert.rejects(markPaid(f,{evidence:"x"}),{code:"invalid-argument"});
+  await assert.rejects(markPaid(f,{checkoutRequestHash:"0".repeat(64)}),{code:"failed-precondition"});
+  const payload=f.docs.get("pending_sale_payloads/sale");f.docs.delete("pending_sale_payloads/sale");
+  await assert.rejects(markPaid(f),{code:"failed-precondition"});
+  await requestReview(f);assert.deepEqual(f.docs.get("pending_sale_payloads/sale"),payload);
+  assert.equal((await markPaid(f)).status,"paid_pending");
+  const claim=structuredClone(f.docs.get("pending_sale_paid_claims/sale"));
+  assert.equal(claim.verifiedSatang,10000);assert.equal(claim.confirmedByUid,"admin");
+  assert.equal((await markPaid(f)).status,"paid_pending");
+  await assert.rejects(markPaid(f,{evidence:"Different evidence"}),{code:"failed-precondition"});
+  assert.deepEqual(f.docs.get("pending_sale_paid_claims/sale"),claim);
+  assert.equal((await requestReview(f)).status,"paid_pending");
+  assert.equal((await f.review({action:"list"},"admin")).paidOpen.length,1);
+  assert.equal(f.docs.has("transactions/sale"),false);
+  await reject(f,sale(),"failed-precondition");
+  await assert.rejects(cancelReview(f),{code:"failed-precondition"});
+  await assert.rejects(recoverPaid(f,{},"u"),{code:"permission-denied"});
+});
+test("Admin records exact paid frozen sale once via canonical checks, keeps immutable payment claim",async()=>{
+  const f=fixture();await requestReview(f);await markPaid(f);
+  const claim=structuredClone(f.docs.get("pending_sale_paid_claims/sale"));
+  const outcomes=await Promise.all([recoverPaid(f),recoverPaid(f)]);
+  assert.deepEqual(outcomes.map(v=>v.status),["recorded","recorded"]);
+  const receipt=f.docs.get("transactions/sale");
+  assert.equal(receipt.checkoutUid,"u");assert.equal(receipt.recoveredByUid,"admin");
+  assert.equal(receipt.grandTotal,100);assert.equal(receipt.checkoutRequestHash,checkoutRequestHash(sale()));
+  assert.equal(f.docs.has("pending_sale_paid_open/sale"),false);
+  assert.deepEqual(f.docs.get("pending_sale_paid_claims/sale"),claim);
+  assert.equal((await f.run()).alreadySaved,true);
+  assert.equal((await requestReview(f)).status,"recorded");
+  await assert.rejects(cancelReview(f,{disposition:"refunded"}),{code:"failed-precondition"});
+});
+test("paid recovery never bypasses closed-day, changed catalog, paid-cycle or refund controls",async()=>{
+  const f=fixture();await requestReview(f);await markPaid(f);
+  f.docs.set("daily_closings/one_"+day,{branchId:"one",dateKey:day});
+  await assert.rejects(recoverPaid(f),{code:"failed-precondition"});assert.equal(f.docs.has("transactions/sale"),false);
+  f.docs.delete("daily_closings/one_"+day);
+  f.docs.set("services/cut",catalog({price:120}));
+  await assert.rejects(recoverPaid(f),{code:"failed-precondition"});
+  f.docs.set("services/cut",catalog());
+  f.docs.set("barber_payouts/2027-01-01_b",{payoutCycleId:"2027-01-01",barberId:"b",status:"paid"});
+  await assert.rejects(recoverPaid(f),{code:"failed-precondition"});
+  assert.equal((await requestReview(f)).status,"paid_pending");
+  assert.equal((await cancelReview(f,{disposition:"refunded",reason:"Full refund verified by admin"})).status,"cancelled");
+  assert.equal(f.docs.has("pending_sale_paid_open/sale"),false);
+  assert.equal(f.docs.has("pending_sale_paid_claims/sale"),true);
+  await reject(f,sale(),"failed-precondition");
+  assert.equal(f.docs.has("transactions/sale"),false);
+});
+test("normal checkout vs paid handoff and paid recovery vs refund each have exactly one winner",async()=>{
+  for(const order of ["sale","paid"]){
+    const f=fixture();await requestReview(f);
+    const jobs=order==="sale"?[f.run(),markPaid(f)]:[markPaid(f),f.run()];
+    const results=await Promise.allSettled(jobs);
+    assert.equal(results.filter(r=>r.status==="fulfilled").length,1);
+    assert.notEqual(f.docs.has("transactions/sale"),f.docs.has("pending_sale_paid_open/sale"));
+  }
+  for(const order of ["recover","refund"]){
+    const f=fixture();await requestReview(f);await markPaid(f);
+    const refund=()=>cancelReview(f,{disposition:"refunded",reason:"Full refund verified"});
+    const jobs=order==="recover"?[recoverPaid(f),refund()]:[refund(),recoverPaid(f)];
+    assert.equal((await Promise.allSettled(jobs)).filter(r=>r.status==="fulfilled").length,1);
+    assert.notEqual(f.docs.has("transactions/sale"),f.docs.has("pending_sale_resolutions/sale"));
+    assert.equal(f.docs.has("pending_sale_paid_open/sale"),false);
+  }
+});
+
+test("paid scan recovery still requires the exact slip to be verified and retains the claim on failure",async()=>{
+  const f=fixture();
+  const bill=sale({paymentMethod:"scan",tipAmount:20,grandTotal:120,slipStoragePath:"payment_slips/one/"+day+"/sale.jpg"});
+  await requestReview(f,bill);
+  const hash=checkoutRequestHash(bill);
+  await markPaid(f,{checkoutRequestHash:hash,verifiedSatang:12000});
+  const request={action:"recoverPaid",id:"sale",checkoutRequestHash:hash};
+  await assert.rejects(f.review(request,"admin",async()=>{throw new Error("missing slip");}),/missing slip/);
+  assert.equal(f.docs.has("pending_sale_paid_open/sale"),true);assert.equal(f.docs.has("transactions/sale"),false);
+  let checked=false;
+  assert.equal((await f.review(request,"admin",async row=>{assert.deepEqual(row,bill);checked=true;})).status,"recorded");
+  assert.equal(checked,true);assert.equal(f.docs.get("transactions/sale").grandTotal,120);
 });
