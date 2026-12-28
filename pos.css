@@ -4155,3 +4155,8 @@ svg {
     outline-offset: 2px !important;
   }
 }
+
+
+/* Keep header actions independently clickable even if an external icon font cannot load. */
+.header-actions > button { overflow: hidden; flex-shrink: 0; }
+.header-actions > button > .material-symbols-outlined { pointer-events: none; max-width: 100%; overflow: hidden; }
