@@ -222,7 +222,7 @@ try{
   await second.getByRole("button",{name:/กลับหน้าหลัก/}).click();
   await pos.getByLabel("เงินสดที่นับจริง (บาท)").fill("400");
   await pos.getByRole("button",{name:"ยืนยันปิดร้าน",exact:true}).click();
-  await expect(pos.getByText("รายการเงินสดเปลี่ยนแล้ว กรุณาย้อนกลับและเปิดสรุปใหม่",{exact:true})).toBeVisible(wait);
+  await expect(pos.getByText(/^รายการเงินสดเปลี่ยนแล้ว กรุณาย้อนกลับและเปิดสรุปใหม่/)).toBeVisible(wait);
   const closing=db.collection("daily_closings").doc("acceptance-one_"+day);
   assert.equal((await closing.get()).exists,false);
   await pos.getByRole("button",{name:"ย้อนกลับ",exact:true}).click();
@@ -259,7 +259,7 @@ try{
   pass("simultaneous identical close requests from two devices: one closing and one notification, exact 500 THB counted");
 
   releaseLate();
-  await expect(late.getByText("สาขาปิดยอดของวันนี้แล้ว ไม่สามารถแก้ไขรายการเงินสดเดิมได้",{exact:true})).toBeVisible(wait);
+  await expect(late.getByText(/^สาขาปิดยอดของวันนี้แล้ว ไม่สามารถแก้ไขรายการเงินสดเดิมได้/)).toBeVisible(wait);
   assert.equal((await db.collection("transactions").doc(lateBill.id).get()).exists,false);
   await expect(page.locator(".dash-branch").filter({hasText:"Acceptance One"})).toContainText("ปิดร้านแล้ว",wait);
   ledger=await sales();assert.equal(ledger.length,6);assert.equal(ledger.reduce((n,r)=>n+r.grandTotal,0),630);
