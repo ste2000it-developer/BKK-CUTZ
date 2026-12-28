@@ -266,6 +266,42 @@ try{
   assert.equal(ledger.filter(r=>r.paymentMethod==="cash").reduce((n,r)=>n+r.grandTotal,0),500);
   assert.equal((await closing.get()).data().expectedCash,500);
   pass("late checkout after close rejected; Admin real-time closed status and exact ledger verified");
+
+  // Resolve the frozen rejected checkout without deleting a receipt or changing cash totals.
+  await late.getByRole("button",{name:"ตรวจสอบรายการค้าง"}).click();
+  await expect(late.getByRole("heading",{name:"มีรายการรอตรวจสอบ"})).toBeVisible(wait);
+  await late.getByRole("button",{name:"ส่งให้แอดมิน / ตรวจสถานะ"}).click();
+  await expect(late.getByText("ส่งให้แอดมินแล้ว กรุณารอตรวจสอบและกดตรวจสถานะอีกครั้ง")).toBeVisible(wait);
+  await page.setViewportSize({width:1280,height:800});
+  await page.locator('aside a[href="#admin-pending-sales"]').click();
+  await expect(page.getByRole("heading",{name:"ตรวจสอบบิลค้าง"})).toBeVisible(wait);
+  await page.getByLabel("เลขบิล",{exact:true}).fill(lateBill.id);
+  await page.getByRole("button",{name:"ตรวจสอบเลขบิล"}).click();
+  await expect(page.getByRole("heading",{name:"ยังไม่พบบิลในระบบ"})).toBeVisible(wait);
+  const approve=page.getByRole("button",{name:"อนุมัติยกเลิกบิลที่ยังไม่บันทึก"});
+  await expect(approve).toBeDisabled();
+  await page.getByLabel("ผลตรวจสอบการชำระเงิน").selectOption("not_received");
+  await page.getByLabel("เหตุผลและหลักฐานอ้างอิง").fill("Acceptance: payment was not received");
+  await page.getByLabel(/ยืนยันว่าตรวจสอบเงินและหลักฐานจริงแล้ว/).check();
+  await approve.click();
+  await expect(page.getByRole("heading",{name:"อนุมัติยกเลิกบิลค้างแล้ว"})).toBeVisible(wait);
+  const resolution=await db.collection("pending_sale_resolutions").doc(lateBill.id).get();
+  assert.equal(resolution.data().disposition,"not_received");
+  assert.equal(resolution.data().grandTotal,lateBill.grandTotal);
+  await late.reload();
+  await expect(late.getByRole("heading",{name:"มีรายการรอตรวจสอบ"})).toBeVisible(wait);
+  await late.getByRole("button",{name:"ตรวจสอบ / บันทึกบิลเดิม"}).click();
+  await expect(late.getByText("แอดมินอนุมัติยกเลิกบิลค้างนี้แล้ว กรุณาตรวจสถานะบิลค้าง")).toBeVisible(wait);
+  await late.getByRole("button",{name:"ส่งให้แอดมิน / ตรวจสถานะ"}).click();
+  await expect(late.getByText("แอดมินอนุมัติยกเลิกบิลค้างแล้ว (ไม่มีการบันทึกยอดขาย)")).toBeVisible(wait);
+  await late.getByRole("button",{name:"รับทราบ / ปิดรายการค้าง"}).click();
+  await expect(late.getByRole("heading",{name:"มีรายการรอตรวจสอบ"})).toHaveCount(0,wait);
+  await late.reload();
+  await expect(late.getByRole("heading",{name:"มีรายการรอตรวจสอบ"})).toHaveCount(0,wait);
+  assert.equal((await db.collection("transactions").doc(lateBill.id).get()).exists,false);
+  assert.equal((await sales()).length,6);
+  assert.equal((await closing.get()).data().expectedCash,500);
+  pass("Admin-assisted pending-sale cancellation: permanent rejection of replay, journal clears only after server verification, ledger unchanged");
   console.log("BROWSER REHEARSAL PASSED: 6 bills / 630 THB; cash close 500 THB; no duplicates or production access");
 }catch(error){
   for(const [name,screen] of [["POS",pos],["Duplicate POS",duplicate],["Admin",page],["Second POS",second],["Late POS",late]]){

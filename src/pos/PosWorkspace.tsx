@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { logout } from "../shared/firebase/auth";
 import { auth } from "../shared/firebase/client";
+import { requestPendingSaleReview } from "../shared/firebase/repositories/pending-sale-review";
 import { savePosTransaction } from "../shared/firebase/repositories/pos-transactions";
 import { acknowledgePendingSale, pendingSaleKey, readPendingSale, stagePendingSale, verifyPendingSale } from "./features/payment/pending-sale";
 import type { Barber, PosBranch } from "../shared/domain/pos-attendance";
@@ -26,6 +27,8 @@ export function PosWorkspace({ branch }: { branch: PosBranch }) {
   });
   const recovering = useRef(false);
   const [recoveryError, setRecoveryError] = useState("");
+  const [reviewMessage, setReviewMessage] = useState("");
+  const [reviewed, setReviewed] = useState<{ sale: PosTransaction; status: "cancelled" | "voided" } | null>(null);
   const pendingSale = journal.sale;
   const journalBlocked = Boolean(pendingSale || journal.error);
   useEffect(() => {
@@ -111,8 +114,29 @@ export function PosWorkspace({ branch }: { branch: PosBranch }) {
     } catch (issue) { setRecoveryError(issue instanceof Error ? issue.message : "ยังยืนยันบิลไม่ได้ กรุณาลองใหม่หรือติดต่อแอดมิน"); }
     finally { recovering.current = false; setBusy(false); }
   }
+  async function checkReview() {
+    if (!pendingSale || recovering.current || auth.currentUser?.uid !== saleScope.uid) return;
+    recovering.current = true; setBusy(true); setRecoveryError(""); setReviewMessage(""); setReviewed(null);
+    try {
+      verifyPendingSale(window.localStorage, saleScope, pendingSale);
+      const status = await requestPendingSaleReview(pendingSale);
+      if (auth.currentUser?.uid !== saleScope.uid) return;
+      verifyPendingSale(window.localStorage, saleScope, pendingSale);
+      if (status === "recorded") setTransaction(pendingSale);
+      else if (status === "pending") setReviewMessage("ส่งให้แอดมินแล้ว กรุณารอตรวจสอบและกดตรวจสถานะอีกครั้ง");
+      else setReviewed({ sale: pendingSale, status });
+    } catch (issue) { setRecoveryError(issue instanceof Error ? issue.message : "ยังตรวจสอบไม่ได้ กรุณาลองใหม่"); }
+    finally { recovering.current = false; setBusy(false); }
+  }
+  function finishReviewedSale() {
+    if (!pendingSale || reviewed?.sale.id !== pendingSale.id || busy || auth.currentUser?.uid !== saleScope.uid) return;
+    try {
+      acknowledgePendingSale(window.localStorage, saleScope, reviewed.sale);
+      setJournal({ sale: null, error: "" }); setReviewed(null); setReviewMessage(""); setRecoveryError(""); reset();
+    } catch { setRecoveryError("ไม่สามารถปิดรายการค้างได้ กรุณาติดต่อแอดมิน"); }
+  }
   function finishSale() {
-    if (!transaction) return;
+    if (!transaction || auth.currentUser?.uid !== saleScope.uid) return;
     try {
       acknowledgePendingSale(window.localStorage, saleScope, transaction);
       setJournal({ sale: null, error: "" }); setRecoveryError(""); reset();
@@ -139,13 +163,20 @@ export function PosWorkspace({ branch }: { branch: PosBranch }) {
       <p>{pendingSale.grandTotal.toLocaleString("th-TH")} บาท · {pendingSale.barberName}</p>
       <p>ห้ามสร้างบิลใหม่สำหรับรายการนี้ ระบบจะตรวจสอบหรือส่งบิลเดิมเท่านั้น</p>
       {recoveryError && <div className="error-box" role="alert">{recoveryError}</div>}
-      <button className="primary-button" disabled={busy || Boolean(journal.error)} onClick={() => void recoverSale()}>{busy ? "กำลังตรวจสอบ..." : "ตรวจสอบ / บันทึกบิลเดิม"}</button>
+      {reviewMessage && <p role="status">{reviewMessage}</p>}
+      {reviewed?.sale.id === pendingSale.id ? <>
+        <p role="status">{reviewed.status === "cancelled" ? "แอดมินอนุมัติยกเลิกบิลค้างแล้ว (ไม่มีการบันทึกยอดขาย)" : "บิลที่บันทึกไว้ถูกยกเลิกแล้ว"}</p>
+        <button className="primary-button" disabled={busy || Boolean(journal.error)} onClick={finishReviewedSale}>รับทราบ / ปิดรายการค้าง</button>
+      </> : <>
+        <button className="primary-button" disabled={busy || Boolean(journal.error)} onClick={() => void recoverSale()}>{busy ? "กำลังตรวจสอบ..." : "ตรวจสอบ / บันทึกบิลเดิม"}</button>
+        <button className="secondary-button" disabled={busy || Boolean(journal.error)} onClick={() => void checkReview()}>ส่งให้แอดมิน / ตรวจสถานะ</button>
+      </>}
     </div></section>}
     {ready && !journal.error && (!pendingSale || checkout || transaction) && <>
       <section id="barberPage" className={`page${barber || transaction ? " hidden" : ""}`}>
 <div id="barberReactRoot"><BarberSelectionPage barbers={attendance.barbers} onSelect={selectBarber} onOpenShift={() => setShift(true)} /></div></section>
       {barber && !transaction && <section id="servicePage" className={`page${paymentScan ? " hidden" : ""}`}><div id="serviceReactRoot"><ServiceSelectionPage key={barber.id} services={services} barber={barber} onBack={reset} onCheckout={(services) => { setPaymentScan(false); setCheckout({ barber, services }); }} /></div></section>}
-      {checkout && <PaymentPage branch={branch} checkout={checkout} onCancel={() => setCheckout(null)} onBusy={setBusy} onBeforeSave={stageSale} onScanChange={setPaymentScan} onSuccess={(saved) => { setTransaction(saved); setCheckout(null); setBusy(false); window.scrollTo({ top: 0, behavior: "smooth" }); }} />}
+      {checkout && <PaymentPage branch={branch} checkout={checkout} onCancel={() => setCheckout(null)} onBusy={setBusy} onBeforeSave={stageSale} canReview={Boolean(pendingSale)} onReview={reset} onScanChange={setPaymentScan} onSuccess={(saved) => { setTransaction(saved); setCheckout(null); setBusy(false); window.scrollTo({ top: 0, behavior: "smooth" }); }} />}
     </>}
     {transaction && <section id="successPage" className="page"><TransactionSummary transaction={transaction} onDone={finishSale} />{recoveryError && <div className="error-box" role="alert">{recoveryError}</div>}</section>}
     {shift && <AttendanceModal attendance={attendance} onClose={() => setShift(false)} />}

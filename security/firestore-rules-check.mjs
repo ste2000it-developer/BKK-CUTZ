@@ -327,3 +327,18 @@ test("a closed day cannot be reactivated by branch attendance or presence writes
   await assertFails(updateDoc(doc(as("branch-one"),"barber_presence","fixture-barber"),{active:true}));
   await assertFails(setDoc(doc(as("branch-one"),"barber_presence","other"),{...row,barberId:"other",active:true}));
 });
+
+test("pending sale reviews and cancellation tombstones are callable-only for all client roles", async () => {
+  const names=["pending_sale_reviews","pending_sale_resolutions"];
+  await env.withSecurityRulesDisabled(async context=>{
+    const db=context.firestore();
+    await Promise.all(names.map(name=>setDoc(doc(db,name,"fixture"),{id:"fixture",branchId:"one",checkoutUid:"branch-one"})));
+  });
+  for(const name of names) for(const db of [guest(),as("branch-one"),as("branch-two"),as("admin"),as("disabled-user")]){
+    await assertFails(getDoc(doc(db,name,"fixture")));
+    await assertFails(getDocs(collection(db,name)));
+    await assertFails(setDoc(doc(db,name,"new"),{id:"new"}));
+    await assertFails(updateDoc(doc(db,name,"fixture"),{checkoutUid:"other"}));
+    await assertFails(deleteDoc(doc(db,name,"fixture")));
+  }
+});

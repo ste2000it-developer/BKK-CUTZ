@@ -32,6 +32,8 @@ function stable(v) {
   if (isObject(v)) return "{" + Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + stable(v[k])).join(",") + "}";
   return JSON.stringify(v);
 }
+const checkoutRequestHash = (data) => createHash("sha256").update(stable(data)).digest("hex");
+const isVoidedSale = (data) => ["voided", "cancelled"].includes(String(data.status || "").trim().toLowerCase()) || Boolean(data.voidedAt);
 const segment = (v) => v.replace(/[^a-zA-Z0-9_-]/g, "_");
 function equalLine(actual, expected) {
   if (!exactKeys(actual, Object.keys(expected))) invalid();
@@ -114,7 +116,7 @@ function deriveLine(line, service, group, preceding) {
 async function recordPosSale({ uid, data, db, now = () => new Date(), serverTimestamp, verifySlip }) {
   if (!uid) fail("unauthenticated", "กรุณาเข้าสู่ระบบก่อนบันทึกการขาย");
   validateRequest(data);
-  const hash = createHash("sha256").update(stable(data)).digest("hex");
+  const hash = checkoutRequestHash(data);
   return db.run(async (tx) => {
     const user = await tx.get("users", uid);
     if (!user || user.active !== true || user.role !== "branch" || user.branchId !== data.branchId)
@@ -122,9 +124,14 @@ async function recordPosSale({ uid, data, db, now = () => new Date(), serverTime
     const branch = await tx.get("branches", data.branchId);
     if (!branch || branch.active !== true) fail("permission-denied", "สาขานี้ปิดใช้งานแล้ว");
     const existing = await tx.get("transactions", data.id);
+    // Reading the resolution and receipt in the same transaction makes approval
+    // and a delayed checkout mutually exclusive, including concurrent retries.
+    const resolution = await tx.get("pending_sale_resolutions", data.id);
+    if (resolution) fail("failed-precondition", "แอดมินอนุมัติยกเลิกบิลค้างนี้แล้ว กรุณาตรวจสถานะบิลค้าง");
     if (existing) {
       if (existing.branchId !== data.branchId || existing.checkoutRequestHash !== hash || existing.checkoutUid !== uid)
         fail("already-exists", "เลขบิลนี้ถูกใช้กับข้อมูลอื่นแล้ว");
+      if (isVoidedSale(existing)) fail("failed-precondition", "บิลนี้ถูกยกเลิกแล้ว กรุณาตรวจสถานะบิลค้าง");
       return { id: data.id, alreadySaved: true };
     }
     if (data.dateKey !== bangkokDate(now())) fail("failed-precondition", "วันที่บิลไม่ตรงกับวันทำการปัจจุบัน");
@@ -169,5 +176,5 @@ function validateSlipMetadata(data, metadata) {
     fail("failed-precondition", "ไฟล์สลิปไม่ตรงกับรายการขาย กรุณาตรวจสอบสลิป");
   }
 }
-module.exports = { recordPosSale, validateSlipMetadata, SaleError, MAX_SERVICES, bangkokDate };
+module.exports = { recordPosSale, validateSlipMetadata, SaleError, MAX_SERVICES, bangkokDate, validateRequest, checkoutRequestHash, isVoidedSale };
 

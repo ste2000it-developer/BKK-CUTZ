@@ -5,6 +5,7 @@ import { DashboardPage } from "./features/dashboard/DashboardPage";
 import { BarbersPage } from "./features/barbers/BarbersPage";
 import { WithdrawalsPage } from "./features/withdrawals/WithdrawalsPage";
 import { PayrollPage } from "./features/payouts/PayrollPage";
+import { PendingSaleReviewsPage } from "./features/pending-sales/PendingSaleReviewsPage";
 import { AdjustmentsPage } from "./features/adjustments/AdjustmentsPage";
 import { SalesHistoryPage } from "./features/sales/SalesHistoryPage";
 import { LoadingScreen } from "../shared/components/LoadingScreen";
@@ -12,8 +13,9 @@ import { login, logout, watchAuth } from "../shared/firebase/auth";
 import { getUserProfile } from "../shared/firebase/repositories/identity";
 import "./admin-reset.css";
 
-type AdminPage = "dashboard" | "barbers" | "withdrawals" | "payroll" | "sales" | "adjustments";
-const pageFromHash = (): AdminPage => window.location.hash.split("?")[0] === "#admin-adjustments" ? "adjustments"
+type AdminPage = "dashboard" | "barbers" | "withdrawals" | "payroll" | "sales" | "adjustments" | "pending-sales";
+const pageFromHash = (): AdminPage => window.location.hash === "#admin-pending-sales" ? "pending-sales"
+  : window.location.hash.split("?")[0] === "#admin-adjustments" ? "adjustments"
   : window.location.hash === "#admin-barbers" ? "barbers"
   : window.location.hash === "#admin-withdrawals" ? "withdrawals"
   : window.location.hash === "#admin-payroll" ? "payroll"
@@ -160,6 +162,10 @@ export function AdminApp() {
               <i className="fa-solid fa-clock-rotate-left" aria-hidden="true" />
               <span>ปรับยอดย้อนหลัง</span>
             </a>
+            <a className={"admin-reset-nav-item" + (page === "pending-sales" ? " admin-reset-nav-item--active" : "")} href="#admin-pending-sales" aria-current={page === "pending-sales" ? "page" : undefined} onClick={() => setPage("pending-sales")}>
+              <i className="fa-solid fa-clipboard-check" aria-hidden="true" />
+              <span>ตรวจสอบบิลค้าง</span>
+            </a>
           </nav>
           <button className="admin-reset-sidebar-logout" type="button" onClick={() => void logout()}>
             <i className="fa-solid fa-right-from-bracket" aria-hidden="true" /> ออกจากระบบ
@@ -203,18 +209,18 @@ export function AdminApp() {
         page === "dashboard" ? "admin-dashboard"
           : page === "barbers" ? "admin-barbers"
           : page === "withdrawals" ? "admin-withdrawals"
-          : page === "payroll" ? "admin-payroll" : page === "adjustments" ? "admin-adjustments" : "admin-sales"
+          : page === "payroll" ? "admin-payroll" : page === "adjustments" ? "admin-adjustments" : page === "pending-sales" ? "admin-pending-sales" : "admin-sales"
       } className="admin-reset-canvas" aria-label={
         page === "dashboard" ? "ภาพรวมร้าน"
           : page === "barbers" ? "จัดการช่าง"
           : page === "withdrawals" ? "รายการเบิกเงิน"
-          : page === "payroll" ? "จ่ายเงินช่าง" : page === "adjustments" ? "ปรับยอดย้อนหลัง" : "ประวัติการขาย"
+          : page === "payroll" ? "จ่ายเงินช่าง" : page === "adjustments" ? "ปรับยอดย้อนหลัง" : page === "pending-sales" ? "ตรวจสอบบิลค้าง" : "ประวัติการขาย"
       }>
         {page === "dashboard" ? <DashboardPage />
           : page === "barbers" ? <BarbersPage />
           : page === "withdrawals" ? <WithdrawalsPage />
           : page === "payroll" ? <PayrollPage admin={{ uid: user.uid, email: user.email }} />
-          : page === "adjustments" ? <AdjustmentsPage /> : <SalesHistoryPage />}
+          : page === "adjustments" ? <AdjustmentsPage /> : page === "pending-sales" ? <PendingSaleReviewsPage /> : <SalesHistoryPage />}
       </main>
 
       <dialog
@@ -256,6 +262,10 @@ export function AdminApp() {
             <a className={"admin-reset-nav-item" + (page === "adjustments" ? " admin-reset-nav-item--active" : "")} href="#admin-adjustments" aria-current={page === "adjustments" ? "page" : undefined} onClick={() => { setPage("adjustments"); setMenuOpen(false); }}>
               <i className="fa-solid fa-clock-rotate-left" aria-hidden="true" />
               <span>ปรับยอดย้อนหลัง</span>
+            </a>
+            <a className={"admin-reset-nav-item" + (page === "pending-sales" ? " admin-reset-nav-item--active" : "")} href="#admin-pending-sales" aria-current={page === "pending-sales" ? "page" : undefined} onClick={() => { setPage("pending-sales"); setMenuOpen(false); }}>
+              <i className="fa-solid fa-clipboard-check" aria-hidden="true" />
+              <span>ตรวจสอบบิลค้าง</span>
             </a>
           </nav>
           <button className="admin-reset-logout" type="button" onClick={() => void logout()}>

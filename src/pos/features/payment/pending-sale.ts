@@ -35,7 +35,7 @@ export function verifyPendingSale(storage: JournalStorage, scope: SaleScope, tra
   const stored = readPendingSale(storage, scope);
   if (!stored || !same(stored, transaction)) throw fail();
 }
-/** Clear only after the server acknowledged the exact bill and operator acknowledges receipt. */
+/** Clear only after the server verified the exact frozen bill (recorded, voided, or Admin-approved cancellation) and the operator acknowledges the outcome. */
 export function acknowledgePendingSale(storage: JournalStorage, scope: SaleScope, transaction: PosTransaction) {
   verifyPendingSale(storage, scope, transaction);
   storage.removeItem(pendingSaleKey(scope));

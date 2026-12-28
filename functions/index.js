@@ -5,6 +5,7 @@ const { getMessaging } = require("firebase-admin/messaging");
 const { getStorage } = require("firebase-admin/storage");
 const { recordPosSale, validateSlipMetadata, SaleError } = require("./pos-sale");
 const { createSaleStore } = require("./pos-sale-firestore");
+const { reviewPendingPosSale } = require("./pending-sale-review");
 const { CashDayError } = require("./cash-day");
 const { closeStore } = require("./cash-closing");
 const { mutateCash } = require("./cash-mutations");
@@ -211,3 +212,16 @@ exports.mutateCash = cashCallable(mutateCash);
 exports.recordPayout = cashCallable(recordPayout);
 exports.adjustFinance = cashCallable(adjustFinance);
 
+
+exports.reviewPendingPosSale = onCall({ region: "asia-southeast1" }, async (request) => {
+  try {
+    return await reviewPendingPosSale({
+      uid: request.auth?.uid, data: request.data, db: createSaleStore(db),
+      serverTimestamp: () => FieldValue.serverTimestamp(),
+    });
+  } catch (error) {
+    if (error instanceof SaleError) throw new HttpsError(error.code, error.message);
+    console.error("reviewPendingPosSale failed", error);
+    throw new HttpsError("internal", "ยังตรวจสอบบิลไม่ได้ กรุณาลองใหม่");
+  }
+});

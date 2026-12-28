@@ -1,6 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { recordPosSale, validateSlipMetadata, MAX_SERVICES } = require("./pos-sale");
+const { recordPosSale, validateSlipMetadata, MAX_SERVICES, checkoutRequestHash } = require("./pos-sale");
+const { reviewPendingPosSale } = require("./pending-sale-review");
 const day = "2026-12-24", time = new Date("2026-12-24T05:00:00.000Z");
 const line = (overrides = {}) => ({ id: "cut", serviceCode: "haircut", type: "fixed", name: "Cut", price: 100, basePrice: 100, ...overrides });
 const total = (data, amount, tip = 0) => ({ ...data, total: amount, serviceTotal: amount, tipAmount: tip, grandTotal: amount + tip });
@@ -13,6 +14,7 @@ const catalog = (patch = {}) => ({ groupId: "g", active: true, type: "fixed", se
 function fixture() {
   const docs = new Map(Object.entries({
     "users/u": { active: true, role: "branch", branchId: "one" },
+    "users/admin": { active: true, role: "admin" },
     "branches/one": { active: true, name: "One", serviceGroup: "g" },
     "barbers/b": { active: true, name: "Barber" },
     "barber_presence/b": { active: true, barberId: "b", branchId: "one", dateKey: day, barberName: "Barber" },
@@ -24,6 +26,7 @@ function fixture() {
       const writes = [];
       const value = await fn({
         get: async (c, id) => docs.get(c + "/" + id),
+        listPendingSaleReviews: async () => [...docs.entries()].filter(([key]) => key.startsWith("pending_sale_reviews/")).map(([,row]) => row),
         set(c, id, data) { writes.push([c + "/" + id, structuredClone(data)]); },
         create(c, id, data) {
           const key = c + "/" + id;
@@ -40,7 +43,8 @@ function fixture() {
   const run = (data = sale(), override = {}) => recordPosSale({
     uid: "u", data, db, now: () => time, serverTimestamp: () => "SERVER_TIME", verifySlip, ...override,
   });
-  return { run, docs };
+  const review = (data, uid = "u") => reviewPendingPosSale({ uid, data, db, serverTimestamp: () => "SERVER_TIME" });
+  return { run, docs, review };
 }
 const reject = (f, data, code, overrides) => assert.rejects(f.run(data, overrides), { code });
 
@@ -165,4 +169,75 @@ test("cash cannot record a tip; large receipts up to the new limit remain valid"
   await reject(f, total(sale({ services }), services.length * 100), "invalid-argument");
   await f.run(total(sale({ services: services.slice(0, MAX_SERVICES) }), MAX_SERVICES * 100));
   assert.equal(f.docs.get("transactions/sale").services.length, MAX_SERVICES);
+});
+
+const requestReview = (f, bill = sale(), uid = "u") => f.review({ action: "request", sale: bill }, uid);
+const cancelReview = (f, patch = {}, uid = "admin") => f.review({ action: "cancel", id: "sale",
+  checkoutRequestHash: checkoutRequestHash(sale()), disposition: "not_received",
+  reason: "Verified cash was never received", confirmed: true, ...patch }, uid);
+
+test("pending review is immutable and scoped; Admin alone may list, inspect and resolve", async () => {
+  const f = fixture();
+  await assert.rejects(requestReview(f, sale(), null), {code: "unauthenticated"});
+  await assert.rejects(requestReview(f, sale({branchId: "other"})), {code: "permission-denied"});
+  await assert.rejects(requestReview(f, sale(), "admin"), {code: "permission-denied"});
+  assert.deepEqual(await requestReview(f), {id:"sale",status:"pending"});
+  const row = structuredClone(f.docs.get("pending_sale_reviews/sale"));
+  assert.deepEqual(await requestReview(f), {id:"sale",status:"pending"});
+  assert.deepEqual(f.docs.get("pending_sale_reviews/sale"), row);
+  await assert.rejects(requestReview(f, sale({grandTotal: 99})), {code:"failed-precondition"});
+  f.docs.set("users/u2", { active: true, role: "branch", branchId: "one" });
+  await assert.rejects(requestReview(f, sale(), "u2"), {code:"failed-precondition"});
+  await assert.rejects(f.review({action:"list"}), {code:"permission-denied"});
+  await assert.rejects(f.review({action:"inspect",id:"sale"}), {code:"permission-denied"});
+  await assert.rejects(cancelReview(f, {}, "u"), {code:"permission-denied"});
+  assert.equal((await f.review({action:"list"}, "admin")).reviews.length,1);
+  assert.equal((await f.review({action:"inspect",id:"sale"}, "admin")).status,"pending");
+  await assert.rejects(cancelReview(f,{confirmed:false}), {code:"invalid-argument"});
+  await assert.rejects(cancelReview(f,{reason:" "}), {code:"invalid-argument"});
+  await assert.rejects(cancelReview(f,{disposition:"received"}), {code:"invalid-argument"});
+  await assert.rejects(cancelReview(f,{checkoutRequestHash:"0".repeat(64)}), {code:"failed-precondition"});
+  await assert.rejects(cancelReview(f,{id:"missing"}), {code:"not-found"});
+  f.docs.set("users/admin",{active:false,role:"admin"});
+  await assert.rejects(cancelReview(f),{code:"permission-denied"});
+  assert.equal(f.docs.has("pending_sale_resolutions/sale"),false);
+});
+test("approved unrecorded sale creates immutable audit, prevents all later checkout of ID, leaves ledger untouched", async () => {
+  const f = fixture(); await requestReview(f);
+  assert.equal((await cancelReview(f)).status,"cancelled");
+  const audit = structuredClone(f.docs.get("pending_sale_resolutions/sale"));
+  assert.equal(audit.resolvedByUid,"admin"); assert.equal(audit.checkoutUid,"u");
+  assert.equal(audit.resolvedAt,"SERVER_TIME"); assert.equal(audit.grandTotal,100);
+  assert.equal((await requestReview(f)).status,"cancelled");
+  assert.equal((await cancelReview(f,{reason:"Different reason, no rewrite"})).reason,audit.reason);
+  assert.deepEqual(f.docs.get("pending_sale_resolutions/sale"),audit);
+  await reject(f,sale(),"failed-precondition");
+  await reject(f,sale({grandTotal:99}),"failed-precondition");
+  assert.equal(f.docs.has("transactions/sale"),false);
+  assert.equal([...f.docs.keys()].some(k=>k.startsWith("cash_day_guards/")||k.startsWith("payout_source_guards/")),false);
+});
+test("already recorded exact sale is acknowledged without creating a review; void reports separately",async()=>{
+  const f=fixture(); await f.run();
+  assert.equal((await requestReview(f)).status,"recorded");
+  assert.equal(f.docs.has("pending_sale_reviews/sale"),false);
+  f.docs.set("transactions/sale",{...f.docs.get("transactions/sale"),status:"voided"});
+  assert.equal((await requestReview(f)).status,"voided");
+  await reject(f,sale(),"failed-precondition");
+});
+test("sale after review wins prevents Admin cancellation and preserves original ledger",async()=>{
+  const f=fixture(); await requestReview(f); await f.run();
+  const original=structuredClone(f.docs.get("transactions/sale"));
+  assert.equal((await f.review({action:"inspect",id:"sale"},"admin")).status,"recorded");
+  await assert.rejects(cancelReview(f),{code:"failed-precondition"});
+  assert.deepEqual(f.docs.get("transactions/sale"),original);
+  assert.equal(f.docs.has("pending_sale_resolutions/sale"),false);
+});
+test("concurrent cancellation and checkout: only one outcome can be committed",async()=>{
+  for(const priority of ["cancel","sale"]){
+    const f=fixture();await requestReview(f);
+    const jobs=priority==="cancel"?[cancelReview(f),f.run()]:[f.run(),cancelReview(f)];
+    const results=await Promise.allSettled(jobs);
+    assert.equal(results.filter(r=>r.status==="fulfilled").length,1);
+    assert.notEqual(f.docs.has("transactions/sale"),f.docs.has("pending_sale_resolutions/sale"));
+  }
 });

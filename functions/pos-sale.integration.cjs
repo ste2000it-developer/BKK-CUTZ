@@ -4,7 +4,8 @@ const assert = require("node:assert/strict");
 const { initializeApp, deleteApp } = require("firebase-admin/app");
 const { getFirestore, FieldValue } = require("firebase-admin/firestore");
 const { createSaleStore } = require("./pos-sale-firestore");
-const { recordPosSale, bangkokDate } = require("./pos-sale");
+const { recordPosSale, bangkokDate, checkoutRequestHash } = require("./pos-sale");
+const { reviewPendingPosSale } = require("./pending-sale-review");
 
 test("trusted checkout commits original receipt once in a real Firestore demo transaction", async () => {
   assert.match(process.env.FIRESTORE_EMULATOR_HOST || "", /^(127\.0\.0\.1|localhost):\d+$/);
@@ -25,6 +26,11 @@ test("trusted checkout commits original receipt once in a real Firestore demo tr
     serviceTotal: 120, total: 120, tipAmount: 0, grandTotal: 120,
     paymentMethod: "cash", slipStoragePath: null, dateKey, createdAt: now.toISOString(), source: "pos",
   };
+  seed.push(["users","integration-review-admin",{active:true,role:"admin"}]);
+  const raceId="integration-review-race";
+  const raceSale={...data,id:raceId};
+  const review=(data, actor=uid)=>reviewPendingPosSale({uid:actor,data,db:createSaleStore(db),serverTimestamp:()=>FieldValue.serverTimestamp()});
+  const raceRefs=["transactions","pending_sale_reviews","pending_sale_resolutions"].map(c=>db.collection(c).doc(raceId));
   const closingId = branchId + "_" + dateKey;
   const ref = (c, id) => db.collection(c).doc(id);
   const run = (sale = data) => recordPosSale({
@@ -33,7 +39,7 @@ test("trusted checkout commits original receipt once in a real Firestore demo tr
     verifySlip: async () => { throw new Error("Cash checkout must not check slips"); },
   });
   try {
-    await Promise.all([ref("transactions", data.id).delete(), ref("transactions", "integration-new-sale").delete(),
+    await Promise.all([...raceRefs.map(r=>r.delete()),ref("transactions", data.id).delete(), ref("transactions", "integration-new-sale").delete(),
       ref("daily_closings", closingId).delete(), ref("payout_source_guards", barberId).delete(), ...seed.map(([c, id, row]) => ref(c, id).set(row))]);
     const results = await Promise.all([run(), run()]);
     assert.equal(results.filter(r => !r.alreadySaved).length, 1);
@@ -43,12 +49,20 @@ test("trusted checkout commits original receipt once in a real Firestore demo tr
     assert.equal(row.services[0].name, "Haircut");
     assert.equal(typeof row.createdAtServer.toDate, "function");
     assert.equal(row.checkoutUid, uid);
+    // Verify both operations contend on the same absent sale/resolution in a real transaction.
+    assert.equal((await review({action:"request",sale:raceSale})).status,"pending");
+    const outcomes=await Promise.allSettled([run(raceSale),review({action:"cancel",id:raceId,
+      checkoutRequestHash:checkoutRequestHash(raceSale),disposition:"not_received",reason:"Demo payment not received",confirmed:true},"integration-review-admin")]);
+    assert.equal(outcomes.filter(r=>r.status==="fulfilled").length,1);
+    const [raceReceipt,,raceResolution]=await Promise.all(raceRefs.map(r=>r.get()));
+    assert.notEqual(raceReceipt.exists,raceResolution.exists);
+    assert.equal((await review({action:"request",sale:raceSale})).status,raceReceipt.exists?"recorded":"cancelled");
     await ref("daily_closings", closingId).set({ branchId, dateKey });
     await assert.rejects(run({ ...data, id: "integration-new-sale" }), { code: "failed-precondition" });
     assert.equal((await ref("transactions", "integration-new-sale").get()).exists, false);
     assert.equal((await run()).alreadySaved, true);
   } finally {
-    await Promise.all([ref("transactions", data.id).delete(), ref("transactions", "integration-new-sale").delete(),
+    await Promise.all([...raceRefs.map(r=>r.delete()),ref("transactions", data.id).delete(), ref("transactions", "integration-new-sale").delete(),
       ref("daily_closings", closingId).delete(), ref("payout_source_guards", barberId).delete(), ...seed.map(([c, id]) => ref(c, id).delete())]);
     await db.terminate();
     await deleteApp(app);

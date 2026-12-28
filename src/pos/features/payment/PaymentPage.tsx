@@ -5,8 +5,8 @@ import { calculatePosServiceTotal } from "../../../shared/domain/pos-services";
 import { createPaymentAttempt } from "./submit-payment";
 import { BackButton } from "../../../shared/components/BackButton";
 
-export function PaymentPage({ branch, checkout, onCancel, onSuccess, onBusy, onScanChange, onBeforeSave }: {
-  branch: PosBranch; checkout: Checkout; onCancel: () => void; onSuccess: (transaction: PosTransaction) => void; onBusy: (busy: boolean) => void; onScanChange: (scan: boolean) => void; onBeforeSave: (transaction: PosTransaction) => void;
+export function PaymentPage({ branch, checkout, onCancel, onSuccess, onBusy, onScanChange, onBeforeSave, canReview, onReview }: {
+  branch: PosBranch; checkout: Checkout; onCancel: () => void; onSuccess: (transaction: PosTransaction) => void; onBusy: (busy: boolean) => void; onScanChange: (scan: boolean) => void; onBeforeSave: (transaction: PosTransaction) => void; canReview: boolean; onReview: () => void;
 }) {
   const [scan, setScan] = useState(false);
   const [tipOpen, setTipOpen] = useState(false);
@@ -39,7 +39,8 @@ export function PaymentPage({ branch, checkout, onCancel, onSuccess, onBusy, onS
     } catch (issue) { if (live.current) setError(issue instanceof Error ? issue.message : "บันทึกรายการไม่สำเร็จ กรุณาลองอีกครั้ง"); }
     finally { busy.current = false; if (live.current) { setPending(false); onBusy(false); } }
   }
-  const status = <>{error && <div className="error-box" role="alert">{error}{locked && <p>ลองบันทึกซ้ำด้วยรายการเดิม</p>}</div>}</>;
+  const status = <>{error && <div className="error-box" role="alert">{error}{locked && <p>ลองบันทึกซ้ำด้วยรายการเดิม</p>}</div>}
+    {error && locked && canReview && <button className="secondary-button" disabled={pending} onClick={onReview}>ตรวจสอบรายการค้าง</button>}</>;
   if (!scan) return <div className="modal" id="paymentModal"><div className="modal-backdrop" /><section className="payment-modal-card" role="dialog" aria-modal="true" aria-labelledby="paymentTitle">
     <div className="payment-kicker">ชำระเงิน</div><h2 id="paymentTitle">เลือกวิธีชำระเงิน</h2><div className="modal-amount-label">ยอดชำระ</div><div className="modal-amount">{money(total)}</div>
     <button className="payment-choice" disabled={pending} onClick={() => void pay("cash")}><span className="payment-choice-icon material-symbols-outlined">payments</span><span>{pending ? "กำลังบันทึก..." : "เงินสด"}</span></button>
