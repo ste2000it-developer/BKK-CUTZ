@@ -15,7 +15,7 @@ const vite="node_modules/vite/bin/vite.js";
 const build=spawnSync(process.execPath,[vite,"build","--config","browser/vite.config.ts"],{stdio:"inherit",timeout:120000});
 if(build.status!==0)throw new Error("Browser build failed");
 const preview=spawn(process.execPath,[vite,"preview","--config","browser/vite.config.ts","--host","127.0.0.1","--port","4173","--strictPort"],{stdio:"inherit"});
-let browser, pos, page, second, late, releaseLate;
+let browser, pos, page, duplicate, second, late, releaseLate;
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 const pass=msg=>console.log("BROWSER PASS: "+msg);
 const wait={timeout:25000};
@@ -123,13 +123,15 @@ try{
   await expect(pos.getByText("ลองบันทึกซ้ำด้วยรายการเดิม")).toBeVisible(wait);
   if(routeFailure)throw routeFailure;
   const lost=calls.at(-1);assert.equal((await sales()).length,2);
-  const duplicate=await posContext.newPage();duplicate.setDefaultTimeout(25000);
+  duplicate=await posContext.newPage();duplicate.setDefaultTimeout(25000);
   await duplicate.goto(origin);
   await expect(duplicate.getByRole("heading",{name:"POS เปิดอยู่ในอีกหน้าต่าง"})).toBeVisible(wait);
   await expect(duplicate.getByRole("heading",{name:"เลือกช่าง"})).toHaveCount(0);
+  await expect(pos.getByText("ลองบันทึกซ้ำด้วยรายการเดิม")).toBeVisible(wait);
   assert.equal((await sales()).length,2);
   // A blocked tab cannot save; closing the original releases the browser lock.
   await pos.close();pos=duplicate;
+  await expect.poll(async()=>pos.evaluate(async()=> (await navigator.locks.query()).held.some(lock=>lock.name==="bkk-cutz:pos-tab:v1:acceptance-cashier:acceptance-one")),wait).toBe(false);
   await pos.route("http://127.0.0.1:5001/**/recordPosSale",saleRoute);
   await pos.getByRole("button",{name:"ลองเปิด POS อีกครั้ง"}).click();
   await expect(pos.getByRole("heading",{name:"มีรายการรอตรวจสอบ"})).toBeVisible(wait);
@@ -266,7 +268,7 @@ try{
   pass("late checkout after close rejected; Admin real-time closed status and exact ledger verified");
   console.log("BROWSER REHEARSAL PASSED: 6 bills / 630 THB; cash close 500 THB; no duplicates or production access");
 }catch(error){
-  for(const [name,screen] of [["POS",pos],["Admin",page],["Second POS",second],["Late POS",late]]){
+  for(const [name,screen] of [["POS",pos],["Duplicate POS",duplicate],["Admin",page],["Second POS",second],["Late POS",late]]){
     if(screen&&!screen.isClosed()) console.log(name+" DEMO SCREEN: "+(await screen.locator("body").innerText().catch(()=>"(unavailable)")).slice(0,4000));
   }
   const presence=await db.collection("barber_presence").doc("acceptance-barber").get();
