@@ -15,7 +15,7 @@ const vite="node_modules/vite/bin/vite.js";
 const build=spawnSync(process.execPath,[vite,"build","--config","browser/vite.config.ts"],{stdio:"inherit",timeout:120000});
 if(build.status!==0)throw new Error("Browser build failed");
 const preview=spawn(process.execPath,[vite,"preview","--config","browser/vite.config.ts","--host","127.0.0.1","--port","4173","--strictPort"],{stdio:"inherit"});
-let browser, pos, page;
+let browser, pos, page, second, late, releaseLate;
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 const pass=msg=>console.log("BROWSER PASS: "+msg);
 const wait={timeout:25000};
@@ -41,6 +41,38 @@ async function newCart(page){
   await page.getByRole("button",{name:/ยืนยันรายการ/}).click();
   await expect(page.getByRole("heading",{name:"เลือกวิธีชำระเงิน"})).toBeVisible(wait);
 }
+async function openCashReview(p){
+  await p.getByRole("button",{name:"จัดการช่างวันนี้"}).click();
+  await p.getByRole("button",{name:"ปิดร้าน",exact:true}).click();
+  await p.getByLabel("PIN 4 หลัก").fill("1234");
+  await p.getByRole("button",{name:"ดูสรุปเงินสด"}).click();
+  await expect(p.getByRole("heading",{name:"สรุปเงินสดวันนี้"})).toBeVisible(wait);
+}
+async function expectedCash(p,amount){
+  await expect(p.locator(".cash-closing-expected dd")).toHaveText(amount+" บาท",wait);
+}
+async function pairedRequests(pages,name,submit,verify){
+  const pattern="http://127.0.0.1:5001/**/"+name,payloads=[];
+  let release;const barrier=new Promise(resolve=>{release=resolve;});
+  const timer=setTimeout(release,15000);
+  const handler=async route=>{
+    if(route.request().method()!=="POST")return route.continue();
+    payloads.push(route.request().postDataJSON().data);
+    if(payloads.length>=2)release();
+    await barrier;
+    return route.continue();
+  };
+  try{
+    await Promise.all(pages.map(p=>p.route(pattern,handler)));
+    await Promise.all(pages.map(submit));
+    await verify();
+    assert.equal(payloads.length,2,name+" must dispatch two browser requests");
+    return payloads;
+  }finally{
+    clearTimeout(timer);release();
+    await Promise.all(pages.map(p=>p.unroute(pattern,handler)));
+  }
+}
 try{
   for(let i=0;i<60;i++){try{if((await fetch(origin)).ok)break;}catch{}if(preview.exitCode!==null||i===59)throw new Error("Preview server not ready");await delay(250);}
   browser=await chromium.launch({headless:true});
@@ -58,7 +90,7 @@ try{
   pass("tablet POS login and PIN check-in");
 
   let mode="drop-before",calls=[],dropped=false,routeFailure;
-  await pos.route("http://127.0.0.1:5001/**/recordPosSale",async route=>{
+  const saleRoute=async route=>{
     if(route.request().method()!=="POST")return route.continue();
     const payload=route.request().postDataJSON().data;calls.push(payload);
     try{
@@ -71,7 +103,8 @@ try{
       }
       return await route.continue();
     }catch(e){routeFailure=e;await route.abort("failed").catch(()=>{});}
-  });
+  };
+  await pos.route("http://127.0.0.1:5001/**/recordPosSale",saleRoute);
   await newCart(pos);
   await pos.getByRole("button",{name:/เงินสด/}).evaluate(el=>{el.click();el.click();});
   await expect(pos.getByText("ลองบันทึกซ้ำด้วยรายการเดิม")).toBeVisible(wait);
@@ -90,8 +123,19 @@ try{
   await expect(pos.getByText("ลองบันทึกซ้ำด้วยรายการเดิม")).toBeVisible(wait);
   if(routeFailure)throw routeFailure;
   const lost=calls.at(-1);assert.equal((await sales()).length,2);
-  await pos.reload();await expect(pos.getByRole("heading",{name:"มีรายการรอตรวจสอบ"})).toBeVisible(wait);
+  const duplicate=await posContext.newPage();duplicate.setDefaultTimeout(25000);
+  await duplicate.goto(origin);
+  await expect(duplicate.getByRole("heading",{name:"POS เปิดอยู่ในอีกหน้าต่าง"})).toBeVisible(wait);
+  await expect(duplicate.getByRole("heading",{name:"เลือกช่าง"})).toHaveCount(0);
+  assert.equal((await sales()).length,2);
+  // A blocked tab cannot save; closing the original releases the browser lock.
+  await pos.close();pos=duplicate;
+  await pos.route("http://127.0.0.1:5001/**/recordPosSale",saleRoute);
+  await pos.getByRole("button",{name:"ลองเปิด POS อีกครั้ง"}).click();
+  await expect(pos.getByRole("heading",{name:"มีรายการรอตรวจสอบ"})).toBeVisible(wait);
   await expect(pos.getByText("เลขบิล "+lost.id,{exact:true})).toBeVisible(wait);
+  assert.equal(await pos.getByRole("button",{name:"ประวัติรายการ"}).isDisabled(),true);
+  pass("same-profile second tab blocked; explicit takeover after close preserves the original journal");
   assert.equal(await pos.getByRole("button",{name:"จัดการช่างวันนี้"}).isDisabled(),true);
   mode="normal";
   await pos.getByRole("button",{name:"ตรวจสอบ / บันทึกบิลเดิม"}).click();
@@ -155,14 +199,79 @@ try{
   await expect(page.getByRole("heading",{name:"ภาพรวมร้าน"})).toBeVisible(wait);
   pass("Admin desktop sales/detail and mobile drawer navigation");
   assert.equal((await sales()).length,3);assert.equal((await sales()).reduce((n,r)=>n+r.grandTotal,0),330);
-  console.log("BROWSER REHEARSAL PASSED: 3 bills / 330 THB; no duplicate or production access");
+
+  // Independent browser contexts model different devices, intentionally sharing one branch account.
+  const secondContext=await safeContext({width:1024,height:768});second=await secondContext.newPage();second.setDefaultTimeout(25000);
+  await second.goto(origin);await login(second,"cashier");
+  await expect(second.getByRole("button",{name:/Acceptance Barber/})).toBeVisible(wait);
+  await Promise.all([newCart(pos),newCart(second)]);
+  const pair=await pairedRequests([pos,second],"recordPosSale",p=>p.getByRole("button",{name:/เงินสด/}).click(),async()=>{
+    await Promise.all([pos,second].map(p=>expect(p.getByRole("heading",{name:"บันทึกรายการแล้ว"})).toBeVisible(wait)));
+  });
+  assert.notEqual(pair[0].id,pair[1].id);
+  let ledger=await sales();assert.equal(ledger.length,5);assert.equal(ledger.reduce((n,r)=>n+r.grandTotal,0),530);
+  assert.ok(pair.every(tx=>ledger.some(row=>row.id===tx.id)));
+  await Promise.all([pos,second].map(p=>p.getByRole("button",{name:/กลับหน้าหลัก/}).click()));
+  pass("two independent POS devices submitted different bills concurrently: both persisted exactly once");
+
+  await openCashReview(pos);await expectedCash(pos,400);
+  await newCart(second);await second.getByRole("button",{name:/เงินสด/}).click();
+  await expect(second.getByRole("heading",{name:"บันทึกรายการแล้ว"})).toBeVisible(wait);
+  await second.getByRole("button",{name:/กลับหน้าหลัก/}).click();
+  await pos.getByLabel("เงินสดที่นับจริง (บาท)").fill("400");
+  await pos.getByRole("button",{name:"ยืนยันปิดร้าน",exact:true}).click();
+  await expect(pos.getByText("รายการเงินสดเปลี่ยนแล้ว กรุณาย้อนกลับและเปิดสรุปใหม่",{exact:true})).toBeVisible(wait);
+  const closing=db.collection("daily_closings").doc("acceptance-one_"+day);
+  assert.equal((await closing.get()).exists,false);
+  await pos.getByRole("button",{name:"ย้อนกลับ",exact:true}).click();
+  await pos.getByLabel("PIN 4 หลัก").fill("1234");await pos.getByRole("button",{name:"ดูสรุปเงินสด"}).click();
+  await expectedCash(pos,500);
+  await openCashReview(second);await expectedCash(second,500);
+  pass("a sale on another device invalidated the stale closing preview; refreshed totals match");
+
+  // Hold a third device's attempted sale before the actual callable while closing proceeds.
+  // Release after the closing commits; the stale request must never create a seventh bill.
+  const lateContext=await safeContext({width:1024,height:768});late=await lateContext.newPage();late.setDefaultTimeout(25000);
+  await late.goto(origin);await login(late,"cashier");
+  await newCart(late);
+  const lateBarrier=new Promise(resolve=>{releaseLate=resolve;});
+  await late.route("http://127.0.0.1:5001/**/recordPosSale",async route=>{
+    if(route.request().method()==="POST")await lateBarrier;
+    return route.continue();
+  });
+  const lateRequest=late.waitForRequest(r=>r.method()==="POST"&&r.url().endsWith("/recordPosSale"));
+  await late.getByRole("button",{name:/เงินสด/}).click();
+  const lateBill=(await lateRequest).postDataJSON().data;
+  await Promise.all([pos,second].map(p=>p.getByLabel("เงินสดที่นับจริง (บาท)").fill("500")));
+  const closePair=await pairedRequests([pos,second],"closeStore",p=>p.getByRole("button",{name:"ยืนยันปิดร้าน",exact:true}).click(),async()=>{
+    await Promise.all([pos,second].map(p=>expect(p.getByRole("heading",{name:"ปิดร้านเรียบร้อยแล้ว"})).toBeVisible(wait)));
+  });
+  assert.deepEqual(closePair[0],closePair[1]);
+  const saved=(await closing.get()).data();
+  assert.equal(saved.expectedCash,500);assert.equal(saved.actualCash,500);assert.equal(saved.difference,0);assert.equal(saved.closedBarberCount,1);
+  const closeRows=await db.collection("daily_closings").where("branchId","==","acceptance-one").get();
+  assert.equal(closeRows.size,1);
+  const notifications=await db.collection("admin_notifications").where("closingId","==",closing.id).get();
+  assert.equal(notifications.size,1);
+  assert.equal((await db.collection("barber_presence").doc("acceptance-barber").get()).data().active,false);
+  pass("simultaneous identical close requests from two devices: one closing and one notification, exact 500 THB counted");
+
+  releaseLate();
+  await expect(late.getByText("สาขาปิดยอดของวันนี้แล้ว ไม่สามารถแก้ไขรายการเงินสดเดิมได้",{exact:true})).toBeVisible(wait);
+  assert.equal((await db.collection("transactions").doc(lateBill.id).get()).exists,false);
+  await expect(page.locator(".dash-branch").filter({hasText:"Acceptance One"})).toContainText("ปิดร้านแล้ว",wait);
+  ledger=await sales();assert.equal(ledger.length,6);assert.equal(ledger.reduce((n,r)=>n+r.grandTotal,0),630);
+  assert.equal(ledger.filter(r=>r.paymentMethod==="cash").reduce((n,r)=>n+r.grandTotal,0),500);
+  assert.equal((await closing.get()).data().expectedCash,500);
+  pass("late checkout after close rejected; Admin real-time closed status and exact ledger verified");
+  console.log("BROWSER REHEARSAL PASSED: 6 bills / 630 THB; cash close 500 THB; no duplicates or production access");
 }catch(error){
-  for(const [name,screen] of [["POS",pos],["Admin",page]]){
+  for(const [name,screen] of [["POS",pos],["Admin",page],["Second POS",second],["Late POS",late]]){
     if(screen&&!screen.isClosed()) console.log(name+" DEMO SCREEN: "+(await screen.locator("body").innerText().catch(()=>"(unavailable)")).slice(0,4000));
   }
   const presence=await db.collection("barber_presence").doc("acceptance-barber").get();
   console.log("DEMO PRESENCE: "+JSON.stringify(presence.data()??null));
   throw error;
 }finally{
-  await browser?.close();preview.kill();await db.terminate();await deleteApp(admin);
+  releaseLate?.();await browser?.close();preview.kill();await db.terminate();await deleteApp(admin);
 }
