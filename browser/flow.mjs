@@ -294,9 +294,12 @@ try{
   await expect(late.getByText("แอดมินอนุมัติยกเลิกบิลค้างนี้แล้ว กรุณาตรวจสถานะบิลค้าง")).toBeVisible(wait);
   await late.getByRole("button",{name:"ส่งให้แอดมิน / ตรวจสถานะ"}).click();
   await expect(late.getByText("แอดมินอนุมัติยกเลิกบิลค้างแล้ว (ไม่มีการบันทึกยอดขาย)")).toBeVisible(wait);
+  assert.ok(await late.evaluate(()=>Object.keys(localStorage).some(k=>k.startsWith("bkk-cutz:pending-sale:v1:"))));
   await late.getByRole("button",{name:"รับทราบ / ปิดรายการค้าง"}).click();
   await expect(late.getByRole("heading",{name:"มีรายการรอตรวจสอบ"})).toHaveCount(0,wait);
+  assert.equal(await late.evaluate(()=>Object.keys(localStorage).some(k=>k.startsWith("bkk-cutz:pending-sale:v1:"))),false);
   await late.reload();
+  await expect(late.getByRole("button",{name:"ออกจากระบบ",exact:true})).toBeEnabled(wait);
   await expect(late.getByRole("heading",{name:"มีรายการรอตรวจสอบ"})).toHaveCount(0,wait);
   assert.equal((await db.collection("transactions").doc(lateBill.id).get()).exists,false);
   assert.equal((await sales()).length,6);

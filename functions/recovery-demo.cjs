@@ -6,7 +6,8 @@ const { getAuth }=require("firebase-admin/auth");
 const { getFirestore, FieldValue, Timestamp, GeoPoint, DocumentReference }=require("firebase-admin/firestore");
 const { getStorage }=require("firebase-admin/storage");
 const { createSaleStore }=require("./pos-sale-firestore");
-const { recordPosSale, validateSlipMetadata }=require("./pos-sale");
+const { recordPosSale, validateSlipMetadata, checkoutRequestHash }=require("./pos-sale");
+const { reviewPendingPosSale }=require("./pending-sale-review");
 const { mutateCash }=require("./cash-mutations");
 const { closeStore }=require("./cash-closing");
 const { recordPayout }=require("./record-payout");
@@ -14,6 +15,7 @@ const { adjustFinance }=require("./financial-adjustments");
 const COLLECTIONS=["users","branches","barbers","services","barber_presence","barber_attendance","transactions",
   "shop_expenses","barber_advances","daily_closings","cash_day_guards","cash_mutation_audit","barber_payouts",
   "payout_source_guards","financial_adjustments","financial_adjustment_decisions","financial_adjustment_heads",
+  "pending_sale_reviews","pending_sale_resolutions",
   "admin_notifications","admin_push_devices","reader_scans","reader_results"];
 const DAY="2026-12-10", PAY_DATE="2026-12-16", BRANCH="recovery-branch", BARBER="recovery-barber",
   ADMIN="recovery-admin", CASHIER="recovery-cashier", SERVICE="recovery-cut", BRANCH_NAME="Recovery Example",
@@ -32,6 +34,10 @@ const line={id:SERVICE,serviceCode:"haircut",name:"Haircut",type:"fixed",price:1
 const sale=(scan=false)=>({id:scan?SCAN_ID:CASH_ID,...common,serviceGroup:GROUP,services:[line],serviceTotal:100,
   total:100,tipAmount:scan?30:0,grandTotal:scan?130:100,paymentMethod:scan?"scan":"cash",
   slipStoragePath:scan?slipPath:null,createdAt:dayNow.toISOString(),source:"pos"});
+const pendingSale={...sale(),id:"recovery-pending-sale"};
+const pendingRequest={action:"request",sale:pendingSale};
+const pendingCancel={action:"cancel",id:pendingSale.id,checkoutRequestHash:checkoutRequestHash(pendingSale),
+  disposition:"not_received",reason:"Demo recovery: no payment was received",confirmed:true};
 const expense={id:"recovery-expense",...common,amount:20,reason:"Demo supplies",note:"",createdAt:dayNow.toISOString(),source:"pos"};
 const tip={...expense,id:"recovery-tip",amount:10,reason:"",type:"tip",status:"active",createdByUid:CASHIER,createdByEmail:""};
 const advance={...expense,id:"recovery-advance",branchId:"",branchName:"",amount:50,reason:"Demo advance",source:"admin",
@@ -71,6 +77,7 @@ async function main(){
   const sell=async(data)=>recordPosSale({...params(),data,verifySlip:async row=>{
     const [metadata]=await bucket.file(row.slipStoragePath).getMetadata();validateSlipMetadata(row,metadata);
   }});
+  const review=(data,uid=CASHIER)=>reviewPendingPosSale({...params(uid),data});
   const mutate=(action,uid=CASHIER)=>mutateCash({...params(uid),data:action});
   const pay=async()=>{
     const calc=await import("./generated/payout/payout.mjs");
@@ -142,6 +149,9 @@ async function main(){
     await bucket.file(slipPath).save(slipBytes,{resumable:false,metadata:{contentType:"image/jpeg",metadata:custom}});
     assert.equal((await sell(sale())).alreadySaved,false);
     assert.equal((await sell(scan)).alreadySaved,false);
+    assert.equal((await review(pendingRequest)).status,"pending");
+    assert.equal((await review(pendingCancel,ADMIN)).status,"cancelled");
+    await assert.rejects(sell(pendingSale),{code:"failed-precondition",message:/แอดมินอนุมัติยกเลิกบิลค้าง/});
     await mutate({action:"saveExpense",record:expense});
     await mutate({action:"saveAdvance",record:tip});
     await mutate({action:"saveAdvance",record:advance},ADMIN);
@@ -173,6 +183,10 @@ async function main(){
     }
     assert.equal((await sell(sale())).alreadySaved,true);
     assert.equal((await sell(sale(true))).alreadySaved,true);
+    assert.equal((await review(pendingRequest)).status,"cancelled");
+    assert.equal((await review(pendingCancel,ADMIN)).status,"cancelled");
+    await assert.rejects(sell(pendingSale),{code:"failed-precondition",message:/แอดมินอนุมัติยกเลิกบิลค้าง/});
+    assert.equal((await doc("transactions",pendingSale.id).get()).exists,false);
     assert.equal((await closeStore({...params(),data:closing})).alreadyClosed,true);
     assert.equal((await pay()).alreadySaved,true);
     for(const correction of [cashAdjustment,payAdjustment]){
@@ -186,7 +200,7 @@ async function main(){
     assert.equal((await doc("barber_payouts",PAY_ID).get()).data().totalAmount,370);
     assert.equal((await doc("financial_adjustment_heads","payout_"+PAY_ID).get()).data().effectiveSatang,37500);
     assert.deepEqual(await snapshot(),expected,"Retry or forbidden mutation changed restored data");
-    console.log("Restore verified:",expected.docs.length,"Firestore documents;",expected.userCount,"Auth logins;",expected.objects.length,"slip objects; financial replays, locks and adjustments intact");
+    console.log("Restore verified:",expected.docs.length,"Firestore documents;",expected.userCount,"Auth logins;",expected.objects.length,"slip objects; financial replays, locks, adjustments and pending-sale resolution intact");
   }
   try{if(mode==="seed")await seed();else await verify();}
   finally{await db.terminate();await deleteApp(app);}
