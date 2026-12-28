@@ -1,6 +1,6 @@
 # Phase 11 — Browser and interrupted checkout (draft only)
 
-Run the `browser-flow` CI job: Chromium, actual POS/Admin React pages and Firebase Web SDK, local Auth/Firestore/Functions/Storage emulators with the Phase 9 synthetic seed. The separate Vite configuration aliases only Firebase initialization to fixed localhost emulators; the production client/build is unchanged. External requests and service workers are blocked. No actual camera/FCM/payment, accounts or production deploy. Fonts/CDN resources are intentionally unavailable, so this is functional browser/device viewport QA, not pixel-perfect or physical device testing.
+Run the `browser-flow` CI job on Ubuntu 24.04 (supported by the pinned Playwright test version; dependencies are isolated in browser/node_modules): Chromium, actual POS/Admin React pages and Firebase Web SDK, local Auth/Firestore/Functions/Storage emulators with the Phase 9 synthetic seed. The separate Vite configuration aliases only Firebase initialization to fixed localhost emulators; the production client/build is unchanged. External requests and service workers are blocked. No actual camera/FCM/payment, accounts or production deploy. Fonts/CDN resources are intentionally unavailable, so this is functional browser/device viewport QA, not pixel-perfect or physical device testing.
 
 ## POS pending sale
 - Record the exact frozen callable payload under a localStorage key scoped to Firebase UID and branch **before** invoking recordPosSale; if local storage is blocked or corrupt, do not submit a new sale.

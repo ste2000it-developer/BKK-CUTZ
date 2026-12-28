@@ -110,7 +110,7 @@ jobs:
           node scripts/release-bundle.mjs verify dist "$GITHUB_SHA" "$VITE_FIREBASE_PROJECT_ID"
 
   browser-flow:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -125,7 +125,7 @@ jobs:
       - run: npm ci
       - run: npm ci --prefix functions --no-audit --no-fund
       - name: Install pinned browser-test tools without changing application lockfile
-        run: npm install --no-save --package-lock=false @playwright/test@1.56.1
-      - run: npx playwright install --with-deps chromium
+        run: npm install --prefix browser --no-package-lock --no-audit --no-fund --ignore-scripts
+      - run: node browser/node_modules/playwright/cli.js install --with-deps chromium
       - name: Real browser POS/Admin and lost response rehearsal (local demo only)
         run: node scripts/browser-rehearsal.mjs

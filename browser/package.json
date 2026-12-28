@@ -1,0 +1,8 @@
+{
+  "name": "bkk-cutz-browser-rehearsal",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@playwright/test": "1.56.1"
+  }
+}

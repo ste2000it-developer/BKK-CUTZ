@@ -48,7 +48,7 @@ RFID ถูกพักตามที่เจ้าของขอ: อย่�
 ทำหลังข้อ 2–3 ผ่านทั้งหมด และเจ้าของอนุมัติช่วงพักงานของทุกสาขา. ให้ผู้มีสิทธิ์จำกัดตามงานทำทีละขั้น; Firebase CLI สามารถเขียนทับ rules ที่แก้ใน console ได้ จึงต้องเก็บและเปรียบเทียบ revisions ก่อนเสมอ
 
 1. สร้าง cutover record ระบุ candidate SHA, previous deployed SHA + artifact hash, verified Firebase project/database/bucket, rules/indexes/functions revisions, ผู้รับผิดชอบ, ช่วงเวลา, backup IDs, ผล staging และหลักฐาน review. อย่าเก็บ slip, password, API credentials หรือข้อมูลลูกค้าใน GitHub
-2. ตรวจ source GitHub Pages และ environment ตามข้อ 2 ก่อน merge ที่ได้รับอนุมัติ. หลัง merge รอ exact-commit main CI ครบ 5 jobs; ถ้าผิดแม้เพียง 1 ให้หยุด
+2. ตรวจ source GitHub Pages และ environment ตามข้อ 2 ก่อน merge ที่ได้รับอนุมัติ. หลัง merge รอ exact-commit main CI ครบ 6 jobs (รวม browser-flow); ถ้าผิดแม้เพียง 1 ให้หยุด
 3. หยุดการเขียนจริง (รวมแท็บเก่า, POS/Admin, reader และ server-side mutation). ตรวจว่า freeze ทำงานจริงก่อนเริ่ม บันทึกยอด/จำนวนรายการ ณ จุดตัดและ backup ที่กู้คืนได้. ถ้า freeze ไม่ครอบคลุม ห้ามเริ่ม
 4. ตรวจ indexes พร้อม; อัปเดต server callable และ reviewed Security Rules/Storage policy ที่เข้ากับ commit เดียวกันตามแผนที่ซ้อมแล้ว. ต้องตรวจการแพร่ผลของ Rules และ backend availability. **อย่าเปิดรับรายการระหว่างขั้นนี้** เพราะ client รุ่นเดิมและ Rules ใหม่ไม่เข้ากัน
 5. เมื่อ backend ผ่านการตรวจที่อนุญาตและเจ้าของยืนยัน record ให้ manual workflow `Publish approved BKK-CUTZ release` โดยกรอก SHA, confirmed project/bucket, record reference และข้อความยืนยันที่ workflow ระบุ. Gate ตรวจ metadata และ CI เท่านั้น; ไม่สามารถรู้เองว่า backup, rules หรือการตรวจ Backend นั้นทำจริงหรือไม่. Reviewer ต้องเทียบหลักฐานด้วย
