@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const REPO = "ste2000it-developer/BKK-CUTZ";
 export const ACK = "BACKEND VERIFIED - PUBLISH BKK-CUTZ";
-export const REQUIRED_JOBS = ["app-tests", "security-rules", "recovery-drill", "acceptance-flow", "release-preflight", "browser-flow"];
+export const REQUIRED_JOBS = ["app-tests", "security-rules", "recovery-drill", "acceptance-flow", "release-preflight", "browser-flow", "dependency-audit"];
 const isSHA = value => typeof value === "string" && /^[0-9a-f]{40}$/.test(value);
 const integer = value => Number.isSafeInteger(value) && value > 0;
 function requireCondition(ok, message) { if (!ok) throw new Error(message); }

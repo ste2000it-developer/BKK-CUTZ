@@ -69,3 +69,7 @@ Phase 9 integrated workflow rehearsal: [Acceptance check](ops/acceptance-check.m
 Phase 10: [Release readiness, cutover, and rollback](ops/release-readiness.md).
 
 Phase 11: [Browser QA and interrupted checkout recovery](ops/browser-rehearsal.md).
+
+## Dependency security (Phase 12)
+
+Run `npm run audit:dependencies` to review the three committed npm lockfiles (app including dev, Functions, and browser rehearsal). Any known findings or registry errors block the new CI release job. See [dependency review and limitations](ops/dependency-security.md). No automatic upgrades or deployment.

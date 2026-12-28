@@ -4,9 +4,9 @@
 
 ## 1. สิ่งที่ระบบตรวจได้อัตโนมัติ
 
-- ทุก commit ทดสอบ TypeScript, app, server, Firestore, recovery, workflow POS/Admin และ release preflight โดยไม่ deploy. เพิ่มการทดสอบบน `main` สำหรับ commit ที่จะเผยแพร่จริงด้วย
+- ทุก commit ทดสอบ TypeScript, app, server, Firestore, recovery, workflow POS/Admin, release preflight และตรวจช่องโหว่จาก lockfile ทั้ง 3 ชุด โดยไม่ deploy. เพิ่มการทดสอบบน `main` สำหรับ commit ที่จะเผยแพร่จริงด้วย
 - Workflow เผยแพร่ที่เสนอใน draft เปลี่ยนจาก auto deploy หลัง push เป็น manual dispatch เท่านั้น. ต้องเลือก main, กรอก SHA เต็มที่ตรงกับ workflow/checkout/main ล่าสุด, project ID และ bucket ที่ตรงกับตัวแปรของ build, ระบุอ้างอิงเอกสาร cutover และยืนยัน Backend พร้อมแล้ว
-- ตรวจ GitHub Pages API ว่าใช้ GitHub Actions ไม่ใช่ branch publishing; ตรวจ CI push run ล่าสุดของ SHA เดียวกันและทุก job ที่จำเป็นผ่านจริง ไม่ใช้ผล green ของ commit เก่า ไม่ยอมรับ skip/failure/pending และตรวจซ้ำก่อน publish. ไม่มีข้อยกเว้นสำหรับ security failures
+- ตรวจ GitHub Pages API ว่าใช้ GitHub Actions ไม่ใช่ branch publishing; ตรวจ CI push run ล่าสุดของ SHA เดียวกัน (รวม dependency-audit) และทุก job ที่จำเป็นผ่านจริง ไม่ใช้ผล green ของ commit เก่า ไม่ยอมรับ skip/failure/pending และตรวจซ้ำก่อน publish. ไม่มีข้อยกเว้นสำหรับ security failures
 - สร้าง `dist/release-info.json` ระบุ source SHA, project ID และ SHA-256/ขนาดของทุกไฟล์ build (ยกเว้นตัว manifest) ตรวจ POS/Admin HTML ชี้ compiled asset ที่มีอยู่และไฟล์ PWA; ปฏิเสธ raw source, symlink หรือไฟล์ credential-shaped ที่ตรวจพบ. Manifest ช่วยตรวจ version และความครบถ้วน ไม่ใช่ cryptographic signature หรือหลักฐานว่า backend พร้อม. Workflow เสนอเก็บ Pages artifact ของ release ที่อนุมัติ 30 วัน ภายใต้ retention policy ของ repo; ต้องดาวน์โหลดเก็บในคลังที่ได้รับอนุญาตสำหรับ rollback ระยะยาว ไม่ใช่ backup ข้อมูลร้าน
 - ไม่ส่ง fixture และ integration/unit tests ของ Functions ไปใน Firebase upload จาก `firebase.json`; ไม่แก้ handler หรือสูตรการเงิน. CI ใช้ config สังเคราะห์และไม่มีสิทธิ์ deploy
 
@@ -48,7 +48,7 @@ RFID ถูกพักตามที่เจ้าของขอ: อย่�
 ทำหลังข้อ 2–3 ผ่านทั้งหมด และเจ้าของอนุมัติช่วงพักงานของทุกสาขา. ให้ผู้มีสิทธิ์จำกัดตามงานทำทีละขั้น; Firebase CLI สามารถเขียนทับ rules ที่แก้ใน console ได้ จึงต้องเก็บและเปรียบเทียบ revisions ก่อนเสมอ
 
 1. สร้าง cutover record ระบุ candidate SHA, previous deployed SHA + artifact hash, verified Firebase project/database/bucket, rules/indexes/functions revisions, ผู้รับผิดชอบ, ช่วงเวลา, backup IDs, ผล staging และหลักฐาน review. อย่าเก็บ slip, password, API credentials หรือข้อมูลลูกค้าใน GitHub
-2. ตรวจ source GitHub Pages และ environment ตามข้อ 2 ก่อน merge ที่ได้รับอนุมัติ. หลัง merge รอ exact-commit main CI ครบ 6 jobs (รวม browser-flow); ถ้าผิดแม้เพียง 1 ให้หยุด
+2. ตรวจ source GitHub Pages และ environment ตามข้อ 2 ก่อน merge ที่ได้รับอนุมัติ. หลัง merge รอ exact-commit main CI ครบ 7 jobs (รวม browser-flow และ dependency-audit); ถ้าผิดแม้เพียง 1 ให้หยุด
 3. หยุดการเขียนจริง (รวมแท็บเก่า, POS/Admin, reader และ server-side mutation). ตรวจว่า freeze ทำงานจริงก่อนเริ่ม บันทึกยอด/จำนวนรายการ ณ จุดตัดและ backup ที่กู้คืนได้. ถ้า freeze ไม่ครอบคลุม ห้ามเริ่ม
 4. ตรวจ indexes พร้อม; อัปเดต server callable และ reviewed Security Rules/Storage policy ที่เข้ากับ commit เดียวกันตามแผนที่ซ้อมแล้ว. ต้องตรวจการแพร่ผลของ Rules และ backend availability. **อย่าเปิดรับรายการระหว่างขั้นนี้** เพราะ client รุ่นเดิมและ Rules ใหม่ไม่เข้ากัน
 5. เมื่อ backend ผ่านการตรวจที่อนุญาตและเจ้าของยืนยัน record ให้ manual workflow `Publish approved BKK-CUTZ release` โดยกรอก SHA, confirmed project/bucket, record reference และข้อความยืนยันที่ workflow ระบุ. Gate ตรวจ metadata และ CI เท่านั้น; ไม่สามารถรู้เองว่า backup, rules หรือการตรวจ Backend นั้นทำจริงหรือไม่. Reviewer ต้องเทียบหลักฐานด้วย
