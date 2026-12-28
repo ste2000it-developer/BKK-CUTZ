@@ -14,14 +14,14 @@ const vite="node_modules/vite/bin/vite.js";
 const build=spawnSync(process.execPath,[vite,"build","--config","browser/vite.config.ts"],{stdio:"inherit",timeout:120000});
 if(build.status!==0)throw new Error("Browser build failed");
 const preview=spawn(process.execPath,[vite,"preview","--config","browser/vite.config.ts","--host","127.0.0.1","--port","4173","--strictPort"],{stdio:"inherit"});
-let browser;
+let browser, pos, page;
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 const pass=msg=>console.log("BROWSER PASS: "+msg);
 const wait={timeout:25000};
 const day=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Bangkok",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
 async function sales(){return (await db.collection("transactions").where("dateKey","==",day).get()).docs.map(d=>({...d.data(),id:d.id}));}
 async function safeContext(viewport){
-  const ctx=await browser.newContext({viewport,serviceWorkers:"block"});
+  const ctx=await browser.newContext({viewport,serviceWorkers:"block",timezoneId:"Asia/Bangkok"});
   // No real Firebase, FCM, payment, external resources or CDN connections.
   await ctx.route("**/*",route=>{
     const u=new URL(route.request().url());
@@ -35,7 +35,7 @@ async function login(page,role){
   await page.getByRole("button",{name:role==="admin"?"เข้าสู่ระบบ Admin":"เข้าสู่ระบบ",exact:true}).click();
 }
 async function newCart(page){
-  await page.getByRole("button",{name:"Acceptance Barber",exact:true}).click();
+  await page.getByRole("button",{name:/Acceptance Barber/}).click();
   await page.getByRole("button",{name:/Cut.*100/}).click();
   await page.getByRole("button",{name:/ยืนยันรายการ/}).click();
   await expect(page.getByRole("heading",{name:"เลือกวิธีชำระเงิน"})).toBeVisible(wait);
@@ -43,7 +43,7 @@ async function newCart(page){
 try{
   for(let i=0;i<60;i++){try{if((await fetch(origin)).ok)break;}catch{}if(preview.exitCode!==null||i===59)throw new Error("Preview server not ready");await delay(250);}
   browser=await chromium.launch({headless:true});
-  const posContext=await safeContext({width:1024,height:768}),pos=await posContext.newPage();
+  const posContext=await safeContext({width:1024,height:768});pos=await posContext.newPage();
   pos.setDefaultTimeout(25000);
   pos.on("pageerror",e=>console.log("POS PAGE ERROR: "+e.message));
   await pos.goto(origin);await login(pos,"cashier");
@@ -53,7 +53,7 @@ try{
   await pos.getByRole("button",{name:"ยืนยันเข้างาน"}).click();
   await expect(pos.getByText("เข้างานเรียบร้อยแล้ว",{exact:true})).toBeVisible(wait);
   await pos.getByRole("button",{name:"ตกลง",exact:true}).click();
-  await expect(pos.getByRole("button",{name:"Acceptance Barber",exact:true})).toBeVisible(wait);
+  await expect(pos.getByRole("button",{name:/Acceptance Barber/})).toBeVisible(wait);
   pass("tablet POS login and PIN check-in");
 
   let mode="drop-before",calls=[],dropped=false,routeFailure;
@@ -119,7 +119,7 @@ try{
   await pos.getByRole("button",{name:"ปิดประวัติ"}).click();
   pass("actual browser canvas compression, demo Storage, scan checkout and POS history");
 
-  const adminContext=await safeContext({width:1280,height:800}),page=await adminContext.newPage();page.setDefaultTimeout(25000);
+  const adminContext=await safeContext({width:1280,height:800});page=await adminContext.newPage();page.setDefaultTimeout(25000);
   page.on("pageerror",e=>console.log("ADMIN PAGE ERROR: "+e.message));
   await page.goto(origin+"admin.html");await login(page,"admin");
   await expect(page.getByRole("heading",{name:"ภาพรวมร้าน"})).toBeVisible(wait);
@@ -138,6 +138,13 @@ try{
   pass("Admin desktop sales/detail and mobile drawer navigation");
   assert.equal((await sales()).length,3);assert.equal((await sales()).reduce((n,r)=>n+r.grandTotal,0),330);
   console.log("BROWSER REHEARSAL PASSED: 3 bills / 330 THB; no duplicate or production access");
+}catch(error){
+  for(const [name,screen] of [["POS",pos],["Admin",page]]){
+    if(screen&&!screen.isClosed()) console.log(name+" DEMO SCREEN: "+(await screen.locator("body").innerText().catch(()=>"(unavailable)")).slice(0,4000));
+  }
+  const presence=await db.collection("barber_presence").doc("acceptance-barber").get();
+  console.log("DEMO PRESENCE: "+JSON.stringify(presence.data()??null));
+  throw error;
 }finally{
   await browser?.close();preview.kill();await db.terminate();await deleteApp(admin);
 }
