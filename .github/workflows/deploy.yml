@@ -1,19 +1,47 @@
-name: Build and deploy to GitHub Pages
+name: Publish approved BKK-CUTZ release
 
+# No automatic production publication on push. A coordinated cutover is required.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
+    inputs:
+      release_sha:
+        description: 'Full 40-character commit SHA already checked on main'
+        required: true
+        type: string
+      project_id:
+        description: 'Verified production Firebase project ID'
+        required: true
+        type: string
+      storage_bucket:
+        description: 'Verified production Storage bucket (without gs://)'
+        required: true
+        type: string
+      cutover_record:
+        description: 'Reference to reviewed cutover record (no credentials or personal data)'
+        required: true
+        type: string
+      acknowledgement:
+        description: 'Type BACKEND VERIFIED - PUBLISH BKK-CUTZ only after completing the runbook'
+        required: true
+        type: string
 
 permissions:
   contents: read
   actions: read
-  pages: write
-  id-token: write
+  pages: read
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
+
+env:
+  APPROVED_SHA: ${{ inputs.release_sha }}
+  APPROVED_PROJECT: ${{ inputs.project_id }}
+  APPROVED_BUCKET: ${{ inputs.storage_bucket }}
+  RELEASE_RECORD: ${{ inputs.cutover_record }}
+  CUTOVER_ACK: ${{ inputs.acknowledgement }}
+  CONFIGURED_PROJECT: ${{ vars.VITE_FIREBASE_PROJECT_ID }}
+  CONFIGURED_BUCKET: ${{ vars.VITE_FIREBASE_STORAGE_BUCKET }}
 
 jobs:
   build:
@@ -27,66 +55,51 @@ jobs:
       VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID }}
       VITE_FIREBASE_VAPID_KEY: ${{ vars.VITE_FIREBASE_VAPID_KEY }}
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
-      - name: Install dependencies
-        run: npm ci
-      - name: Verify Firebase configuration
-        run: |
-          node -e 'const required = ["VITE_FIREBASE_API_KEY", "VITE_FIREBASE_AUTH_DOMAIN", "VITE_FIREBASE_PROJECT_ID", "VITE_FIREBASE_STORAGE_BUCKET", "VITE_FIREBASE_MESSAGING_SENDER_ID", "VITE_FIREBASE_APP_ID"]; const missing = required.filter((key) => !process.env[key]); if (missing.length) { console.error(`Missing repository variables: ${missing.join(", ")}`); process.exit(1); }'
-      - name: Check TypeScript
-        run: npm run typecheck
-      - name: Run tests
-        run: npm test -- --run
-      - name: Build site
-        run: npm run build
-      # The repository also has an automatic branch/Jekyll Pages publisher.
-      # Wait for that publisher on this commit before deploying Vite dist,
-      # so raw TypeScript sources cannot overwrite the built POS/Admin site.
-      - name: Wait for branch Pages publication to finish
+      - name: Reject unapproved or untested release
         env:
           GH_TOKEN: ${{ github.token }}
+        run: node scripts/release-gate.mjs
+      - name: Verify Firebase web configuration
         run: |
-          for attempt in $(seq 1 60); do
-            response=$(curl --fail --silent --show-error \
-              -H "Authorization: Bearer ${GH_TOKEN}" \
-              -H "Accept: application/vnd.github+json" \
-              "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${GITHUB_SHA}&per_page=100")
-            state=$(printf '%s' "$response" | jq -r \
-              '[.workflow_runs[] | select(.name == "pages build and deployment" and .head_sha == env.GITHUB_SHA) | .status] | first // empty')
-            if [ "$state" = "completed" ]; then
-              echo "Branch Pages publish finished. Deploying the Vite build last."
-              break
-            fi
-            if [ -z "$state" ] && [ "$attempt" -gt 12 ]; then
-              echo "No branch Pages workflow found. Proceeding with Vite deployment."
-              break
-            fi
-            if [ "$attempt" -eq 60 ]; then
-              echo "Branch Pages publication still running; refusing to race its deploy."
-              exit 1
-            fi
-            sleep 5
-          done
-      - name: Configure Pages
-        uses: actions/configure-pages@v5
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
+          node -e 'const required = ["VITE_FIREBASE_API_KEY","VITE_FIREBASE_AUTH_DOMAIN","VITE_FIREBASE_PROJECT_ID","VITE_FIREBASE_STORAGE_BUCKET","VITE_FIREBASE_MESSAGING_SENDER_ID","VITE_FIREBASE_APP_ID"]; const missing = required.filter(key => !process.env[key]?.trim()); if(missing.length){console.error("Missing repository variables: "+missing.join(", "));process.exit(1)}'
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test -- --run
+      - run: npm run build
+      - name: Create and verify exact-commit release manifest
+        run: |
+          node scripts/release-bundle.mjs create dist "$GITHUB_SHA" "$VITE_FIREBASE_PROJECT_ID"
+          node scripts/release-bundle.mjs verify dist "$GITHUB_SHA" "$VITE_FIREBASE_PROJECT_ID"
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
 
   deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
-    runs-on: ubuntu-latest
-    needs: build
     steps:
-      - name: Deploy to GitHub Pages
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Recheck main, CI and Pages source after any approval wait
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release-gate.mjs
+      - name: Publish the verified Pages artifact
         id: deployment
         uses: actions/deploy-pages@v4

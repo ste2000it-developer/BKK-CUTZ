@@ -2,7 +2,7 @@ name: Stability checks (no deployment)
 
 on:
   push:
-    branches: ["stability/**"]
+    branches: ["stability/**", main]
   pull_request:
     branches: [main]
 
@@ -82,3 +82,29 @@ jobs:
       - run: npm run build
       - name: POS and Admin acceptance against the local demo only
         run: node scripts/acceptance-rehearsal.mjs
+
+  release-preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Synthetic configuration only. No artifact upload and no deploy permissions.
+    env:
+      VITE_FIREBASE_API_KEY: demo-release-key
+      VITE_FIREBASE_AUTH_DOMAIN: demo-bkk-cutz-release.firebaseapp.com
+      VITE_FIREBASE_PROJECT_ID: demo-bkk-cutz-release
+      VITE_FIREBASE_STORAGE_BUCKET: demo-bkk-cutz-release.appspot.com
+      VITE_FIREBASE_MESSAGING_SENDER_ID: "1234567890"
+      VITE_FIREBASE_APP_ID: "1:1234567890:web:demorelease"
+      VITE_FIREBASE_VAPID_KEY: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: node --test scripts/release-gate.check.mjs scripts/release-bundle.check.mjs
+      - run: npm run build
+      - name: Verify synthetic release package (no upload)
+        run: |
+          node scripts/release-bundle.mjs create dist "$GITHUB_SHA" "$VITE_FIREBASE_PROJECT_ID"
+          node scripts/release-bundle.mjs verify dist "$GITHUB_SHA" "$VITE_FIREBASE_PROJECT_ID"

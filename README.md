@@ -44,7 +44,7 @@ After starting the Vite server, open `http://localhost:5173/BKK-CUTZ/`. The logi
 
 ## GitHub Pages
 
-The workflow in `.github/workflows/deploy.yml` builds and deploys the `main` branch. In repository settings, set **Pages > Build and deployment > Source** to **GitHub Actions**. Add these repository Actions variables under **Settings > Secrets and variables > Actions > Variables**:
+The proposed release workflow in `.github/workflows/deploy.yml` requires an explicitly approved, fully passing exact commit on `main`, after coordinated Firebase readiness. Do not merge the draft to activate it before following [the release and rollback runbook](ops/release-readiness.md). Before a future merge, verify **Pages > Build and deployment > Source** is **GitHub Actions**; branch-based publishing bypasses the release gate. The existing production workflow and repository settings are not changed by the draft. Add these repository Actions variables under **Settings > Secrets and variables > Actions > Variables**:
 
 - `VITE_FIREBASE_API_KEY`
 - `VITE_FIREBASE_AUTH_DOMAIN`
@@ -65,3 +65,5 @@ Follow [the recovery runbook](ops/disaster-recovery.md). The automated test expo
 
 
 Phase 9 integrated workflow rehearsal: [Acceptance check](ops/acceptance-check.md).
+
+Phase 10: [Release readiness, cutover, and rollback](ops/release-readiness.md).
