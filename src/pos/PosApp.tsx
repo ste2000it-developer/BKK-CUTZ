@@ -3,7 +3,8 @@ import { LoadingScreen } from "../shared/components/LoadingScreen";
 import { login } from "../shared/firebase/auth";
 import type { PosBranch } from "../shared/domain/pos-attendance";
 import { watchPosSession } from "./session";
-import { PosWorkspace } from "./PosWorkspace";
+import { PosTabGate } from "./PosTabGate";
+import { auth } from "../shared/firebase/client";
 
 
 export function PosApp() {
@@ -39,7 +40,10 @@ export function PosApp() {
     return <section className="loading-page"><LoadingScreen message="กำลังโหลดระบบ..." spinnerClassName="loading-spinner" /></section>;
   }
 
-  if (branch) return <PosWorkspace key={branch.id} branch={branch} />;
+  if (branch) {
+    const uid = auth.currentUser?.uid || "";
+    return <PosTabGate key={uid + ":" + branch.id} branch={branch} uid={uid} />;
+  }
 
   return (
     <section className="login-page">

@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
+import { sumMoney } from "../../../shared/domain/money";
 import { bangkokBusinessDate } from "../../../shared/domain/cash-closing";
-import { branchStatus, buildBranchNetwork, type NetworkData } from "../../../shared/domain/branch-network";
+import { branchStatus, buildBranchNetwork } from "../../../shared/domain/branch-network";
 import { watchBranchNetwork } from "../../../shared/firebase/repositories/branch-network";
 import "./dashboard.css";
 
 type DailySnapshot = {
   dateKey: string;
-  data: NetworkData;
+  branches: ReturnType<typeof buildBranchNetwork>;
   cached: boolean;
 };
 
@@ -33,6 +34,7 @@ export function DashboardPage() {
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [showAllBranches, setShowAllBranches] = useState(false);
+  const [syncing, setSyncing] = useState(true);
 
   useEffect(() => {
     const updateDate = () => setDateKey(bangkokBusinessDate());
@@ -45,28 +47,34 @@ export function DashboardPage() {
   }, []);
 
   useEffect(() => {
-    setSnapshot(null);
     setError("");
+    setSyncing(true);
     setShowAllBranches(false);
     return watchBranchNetwork(
       dateKey,
       (data, cached) => {
-        setSnapshot({ dateKey, data, cached });
-        setError("");
+        try {
+          const branches = buildBranchNetwork(data, dateKey);
+          setSnapshot({ dateKey, branches, cached });
+          setSyncing(cached);
+          setError("");
+        } catch (issue) {
+          setSnapshot(null);
+          setSyncing(false);
+          setError(issue instanceof Error ? issue.message : "ข้อมูลยอดขายไม่ถูกต้อง");
+        }
       },
       (issue) => {
         console.error("Admin dashboard load failed:", issue);
+        setSyncing(false);
         setError("โหลดข้อมูลร้านไม่สำเร็จ กรุณาลองใหม่");
       },
     );
   }, [dateKey, attempt]);
 
   const current = snapshot?.dateKey === dateKey ? snapshot : null;
-  const branches = useMemo(
-    () => (current ? buildBranchNetwork(current.data, dateKey) : []),
-    [current, dateKey],
-  );
-  const totalSales = branches.reduce((sum, branch) => sum + branch.sales, 0);
+  const branches = current?.branches ?? [];
+  const totalSales = sumMoney(branches.map(branch => branch.sales));
   const totalBills = branches.reduce((sum, branch) => sum + branch.bills, 0);
   const checkedInBarbers = branches.reduce((sum, branch) => sum + branch.barbers.length, 0);
   const workingBranches = branches.filter((branch) => branch.status === "working").length;
@@ -78,7 +86,7 @@ export function DashboardPage() {
       ? "กำลังโหลดข้อมูล"
       : current.cached
         ? "ข้อมูลจากเครื่อง"
-        : "อัปเดตอัตโนมัติ";
+        : syncing ? "กำลังอัปเดต" : "อัปเดตอัตโนมัติ";
 
   return (
     <div className="dash-page ui-page" aria-label="ภาพรวมร้าน BKK-CUTZ">
@@ -88,11 +96,11 @@ export function DashboardPage() {
           <p>{thaiDate(dateKey)}</p>
         </div>
         <div className="dash-header-actions">
-          <span className={"dash-live" + (error || current?.cached ? " dash-live--offline" : "")} role="status">
+          <span className={"dash-live" + (error || syncing || current?.cached ? " dash-live--offline" : "")} role="status">
             <span className="dash-live-dot" aria-hidden="true" />
             {statusText}
           </span>
-          <button type="button" className="dash-refresh ui-icon-button" aria-label="โหลดข้อมูลใหม่" title="โหลดข้อมูลใหม่" onClick={() => setAttempt((value) => value + 1)}>
+          <button type="button" className="dash-refresh ui-icon-button" aria-label="โหลดข้อมูลใหม่" title="โหลดข้อมูลใหม่" onClick={() => { setSyncing(true); setAttempt((value) => value + 1); }}>
             <i className="fa-solid fa-rotate-right" aria-hidden="true" />
           </button>
         </div>
@@ -104,8 +112,8 @@ export function DashboardPage() {
           <button type="button" onClick={() => setAttempt((value) => value + 1)}>ลองใหม่</button>
         </div>
       )}
-      {current?.cached && !error && (
-        <p className="dash-cache-note" role="status">กำลังแสดงข้อมูลที่เก็บไว้ในเครื่อง อาจยังไม่ใช่ยอดล่าสุด</p>
+      {current && (current.cached || syncing || error) && (
+        <p className="dash-cache-note" role="status">กำลังแสดงข้อมูลที่โหลดไว้ก่อนหน้า อาจยังไม่ใช่ยอดล่าสุด</p>
       )}
 
       <section className="dash-overview" aria-label="ตัวเลขสำคัญวันนี้" aria-busy={!current && !error}>

@@ -1,0 +1,12 @@
+.pending-reviews{max-width:960px;margin:0 auto;padding:16px;display:grid;gap:16px;color:#202020}
+.pending-reviews h1{margin:0;font-size:1.5rem}.pending-reviews h2{font-size:1.1rem;margin:0}.pending-reviews p{line-height:1.5;margin:8px 0}
+.pending-reviews-card{border:1px solid #dedede;background:#fff;border-radius:12px;padding:16px;display:grid;gap:12px;min-width:0}
+.pending-reviews-search,.pending-reviews-heading{display:flex;gap:12px;align-items:end;justify-content:space-between;flex-wrap:wrap}
+.pending-reviews-search label{flex:1;min-width:180px}.pending-reviews label{display:grid;gap:6px;font-weight:600}
+.pending-reviews input:not([type=checkbox]),.pending-reviews select,.pending-reviews textarea{width:100%;box-sizing:border-box;border:1px solid #ccc;border-radius:8px;padding:10px;font:inherit;background:white;color:#222}
+.pending-reviews button{border:0;border-radius:8px;background:#171717;color:white;padding:10px 14px;font:inherit;font-weight:600;cursor:pointer;min-height:42px}
+.pending-reviews button:disabled{opacity:.45;cursor:not-allowed}.pending-reviews-list{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.pending-reviews-list button{display:grid;gap:4px;width:100%;text-align:left;background:#f5f5f5;color:#222;overflow-wrap:anywhere}
+.pending-reviews-list span,.pending-reviews-list small{font-weight:400}.pending-reviews dl{display:grid;grid-template-columns:minmax(80px,auto) minmax(0,1fr);gap:8px;margin:0}
+.pending-reviews dt{color:#666}.pending-reviews dd{margin:0;overflow-wrap:anywhere}.pending-reviews-form{display:grid;gap:14px}.pending-reviews .pending-reviews-check{display:flex;align-items:flex-start;gap:8px;font-weight:400}
+.pending-reviews-check input{margin-top:4px;flex:none}.pending-reviews-error{padding:12px;background:#fee2e2;color:#991b1b;border-radius:8px;overflow-wrap:anywhere}

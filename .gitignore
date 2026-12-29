@@ -2,3 +2,12 @@ node_modules/
 dist/
 .env.local
 .env.*.local
+.recovery-local/
+firebase-export-*/
+firebase-debug.log
+firebase-debug.*.log
+*-debug.log
+
+/browser-dist/
+/playwright-report/
+/test-results/

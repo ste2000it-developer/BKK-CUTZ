@@ -2,6 +2,15 @@ const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { initializeApp } = require("firebase-admin/app");
 const { getFirestore, FieldValue } = require("firebase-admin/firestore");
 const { getMessaging } = require("firebase-admin/messaging");
+const { getStorage } = require("firebase-admin/storage");
+const { recordPosSale, validateSlipMetadata, SaleError } = require("./pos-sale");
+const { createSaleStore } = require("./pos-sale-firestore");
+const { reviewPendingPosSale } = require("./pending-sale-review");
+const { CashDayError } = require("./cash-day");
+const { closeStore } = require("./cash-closing");
+const { mutateCash } = require("./cash-mutations");
+const { recordPayout } = require("./record-payout");
+const { adjustFinance } = require("./financial-adjustments");
 
 initializeApp();
 const db = getFirestore();
@@ -151,4 +160,70 @@ exports.pushAdminAttendance = onCall({ region: "asia-southeast1" }, async (reque
   }, { merge: true });
 
   return { alreadySent: false, successCount, failureCount };
+});
+
+
+async function verifySaleSlip(sale) {
+        let metadata;
+        try {
+          [metadata] = await getStorage().bucket().file(sale.slipStoragePath).getMetadata();
+        } catch (error) {
+          if (String(error?.code) === "404") {
+            throw new SaleError("failed-precondition", "ไม่พบไฟล์สลิป กรุณาตรวจสอบการอัปโหลด");
+          }
+          throw error;
+        }
+        validateSlipMetadata(sale, metadata);
+      }
+
+// All sale creation follows the trusted canonical transaction.
+exports.recordPosSale = onCall({ region: "asia-southeast1" }, async (request) => {
+  try {
+    return await recordPosSale({
+      uid: request.auth?.uid,
+      data: request.data,
+      serverTimestamp: () => FieldValue.serverTimestamp(),
+      db: createSaleStore(db),
+      verifySlip: verifySaleSlip,
+    });
+  } catch (error) {
+    if (error instanceof SaleError || error instanceof CashDayError) throw new HttpsError(error.code, error.message);
+    console.error("recordPosSale failed", error);
+    throw new HttpsError("internal", "ไม่สามารถบันทึกการขายได้ กรุณาลองใหม่ด้วยบิลเดิม");
+  }
+});
+
+
+function cashCallable(operation) {
+  return onCall({ region: "asia-southeast1" }, async (request) => {
+    try {
+      return await operation({
+        uid: request.auth?.uid, email: request.auth?.token?.email, data: request.data,
+        db: createSaleStore(db), serverTimestamp: () => FieldValue.serverTimestamp(),
+      });
+    } catch (error) {
+      if (error instanceof CashDayError) throw new HttpsError(error.code, error.message);
+      console.error("cash operation failed", error);
+      throw new HttpsError("internal", "ไม่สามารถบันทึกรายการได้ กรุณาตรวจสอบก่อนลองใหม่");
+    }
+  });
+}
+
+exports.closeStore = cashCallable(closeStore);
+exports.mutateCash = cashCallable(mutateCash);
+exports.recordPayout = cashCallable(recordPayout);
+exports.adjustFinance = cashCallable(adjustFinance);
+
+
+exports.reviewPendingPosSale = onCall({ region: "asia-southeast1" }, async (request) => {
+  try {
+    return await reviewPendingPosSale({
+      uid: request.auth?.uid, data: request.data, db: createSaleStore(db),
+      serverTimestamp: () => FieldValue.serverTimestamp(), verifySlip: verifySaleSlip,
+    });
+  } catch (error) {
+    if (error instanceof SaleError || error instanceof CashDayError) throw new HttpsError(error.code, error.message);
+    console.error("reviewPendingPosSale failed", error);
+    throw new HttpsError("internal", "ยังตรวจสอบบิลไม่ได้ กรุณาลองใหม่");
+  }
 });

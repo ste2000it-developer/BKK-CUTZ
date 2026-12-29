@@ -1,0 +1,30 @@
+.adj-page { display:grid; gap:16px; }
+.adj-header { align-items:center; gap:12px; flex-wrap:wrap; }
+.adj-header h2,.adj-panel h3,.adj-confirm h4 { margin:0; }
+.adj-header p,.adj-panel p { margin:6px 0; }
+.adj-panel { display:grid; gap:16px; padding:20px; min-width:0; }
+.adj-tabs,.adj-actions { display:flex; gap:8px; flex-wrap:wrap; }
+.adj-tabs button { flex:1; min-height:44px; padding:10px; border:1px solid #ddd; border-radius:8px; background:white; color:#242424; font:inherit; }
+.adj-tabs button[aria-pressed="true"] { background:#242424; color:white; border-color:#242424; }
+.adj-fields,.adj-totals { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.adj-totals { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.adj-totals>div { padding:12px; border:1px solid #e5e5e5; border-radius:8px; display:grid; gap:6px; overflow-wrap:anywhere; }
+.adj-totals span,.adj-note,.adj-row small { color:#626262; font-size:.88rem; }
+.adj-totals strong { font-size:1.25rem; }
+.adj-form { border-top:1px solid #e5e5e5; padding-top:16px; display:grid; gap:12px; }
+.adj-page label { display:grid; gap:6px; font-weight:600; min-width:0; }
+.adj-page input,.adj-page select,.adj-page textarea { font:inherit; width:100%; box-sizing:border-box; padding:10px 12px; border:1px solid #ccc; border-radius:8px; color:#222; background:white; min-height:44px; }
+.adj-page textarea { resize:vertical; }
+.adj-form>button { justify-self:end; }
+.adj-row { border-top:1px solid #e4e4e4; padding-top:12px; display:grid; gap:7px; overflow-wrap:anywhere; }
+.adj-row-header { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; }
+.adj-row p { margin:0; }
+.adj-row small { display:block; }
+.adj-status { border-radius:6px; padding:4px 8px; background:#eee; font-size:.8rem; font-weight:600; }
+.adj-status.approved { background:#e9f4eb; color:#256a3d; }
+.adj-status.rejected { background:#f9e8e8; color:#a32222; }
+.adj-status.pending { background:#fff3d6; color:#76520e; }
+.adj-confirm { display:grid; gap:10px; border:1px solid #aaa; background:#f8f8f8; padding:12px; border-radius:8px; overflow-wrap:anywhere; }
+.adj-error,.adj-message { background:#fce9e9; color:#941f1f; border-radius:8px; padding:12px; overflow-wrap:anywhere; }
+.adj-message { background:#e8f5e9; color:#245c30; }
+@media(max-width:630px){.adj-panel{padding:14px;}.adj-fields,.adj-totals{grid-template-columns:1fr;}.adj-actions button,.adj-form>button{flex:1; width:100%;}.adj-totals strong{font-size:1.12rem;}}

@@ -1,5 +1,5 @@
 import { initializeApp } from "firebase/app";
-import { getAuth, setPersistence, browserLocalPersistence } from "firebase/auth";
+import { initializeAuth, browserLocalPersistence } from "firebase/auth";
 import { getFirestore } from "firebase/firestore";
 import { getStorage } from "firebase/storage";
 
@@ -23,10 +23,8 @@ if (missingConfig.length > 0) {
 }
 
 export const app = initializeApp(firebaseConfig);
-export const auth = getAuth(app);
+// Select the existing local persistence at initialization; migrating from IndexedDB on each tab can disturb other sessions.
+export const auth = initializeAuth(app, { persistence: browserLocalPersistence });
 export const db = getFirestore(app);
 export const storage = getStorage(app);
 
-void setPersistence(auth, browserLocalPersistence).catch((error: unknown) => {
-  console.error("Firebase persistence error:", error);
-});

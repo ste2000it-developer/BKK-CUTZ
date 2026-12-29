@@ -5,8 +5,8 @@ import { calculatePosServiceTotal } from "../../../shared/domain/pos-services";
 import { createPaymentAttempt } from "./submit-payment";
 import { BackButton } from "../../../shared/components/BackButton";
 
-export function PaymentPage({ branch, checkout, onCancel, onSuccess, onBusy, onScanChange }: {
-  branch: PosBranch; checkout: Checkout; onCancel: () => void; onSuccess: (transaction: PosTransaction) => void; onBusy: (busy: boolean) => void; onScanChange: (scan: boolean) => void;
+export function PaymentPage({ branch, checkout, onCancel, onSuccess, onBusy, onScanChange, onBeforeSave, canReview, onReview }: {
+  branch: PosBranch; checkout: Checkout; onCancel: () => void; onSuccess: (transaction: PosTransaction) => void; onBusy: (busy: boolean) => void; onScanChange: (scan: boolean) => void; onBeforeSave: (transaction: PosTransaction) => void; canReview: boolean; onReview: () => void;
 }) {
   const [scan, setScan] = useState(false);
   const [tipOpen, setTipOpen] = useState(false);
@@ -18,6 +18,7 @@ export function PaymentPage({ branch, checkout, onCancel, onSuccess, onBusy, onS
   const [locked, setLocked] = useState(false);
   const live = useRef(true);
   const fileInput = useRef<HTMLInputElement>(null);
+  const qrBox = useRef<HTMLDivElement>(null);
   const attempt = useRef<ReturnType<typeof createPaymentAttempt> | null>(null);
   const busy = useRef(false);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
@@ -26,20 +27,38 @@ export function PaymentPage({ branch, checkout, onCancel, onSuccess, onBusy, onS
     const url = URL.createObjectURL(file); setPreview(url);
     return () => URL.revokeObjectURL(url);
   }, [file]);
+  useEffect(() => {
+    if (!scan) return;
+    // The service page may have been scrolled to its confirmation button.
+    // Wait until the parent removes modal-open and the QR page is laid out.
+    const frame = window.requestAnimationFrame(() => {
+      const target = qrBox.current;
+      if (!target) return;
+      const header = document.querySelector<HTMLElement>(".app > .app-header");
+      const fixed = header && ["fixed", "sticky"].includes(getComputedStyle(header).position);
+      const top = fixed && header ? Math.max(0, header.getBoundingClientRect().bottom) + 12 : 12;
+      const rect = target.getBoundingClientRect();
+      if (rect.top < top || rect.bottom > window.innerHeight - 12) {
+        window.scrollTo({ top: Math.max(0, window.scrollY + rect.top - top), behavior: "auto" });
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [scan]);
   const total = calculatePosServiceTotal(checkout.services);
   const money = (value: number) => `${value.toLocaleString("th-TH")} บาท`;
   async function pay(method: PaymentMethod) {
     if (busy.current) return;
     if (method === "scan" && !file) { setError("กรุณาถ่ายรูปสลิปก่อนยืนยันการชำระเงิน"); return; }
     busy.current = true; setPending(true); onBusy(true); setError(""); setLocked(true);
-    attempt.current ??= createPaymentAttempt(branch, checkout);
+    attempt.current ??= createPaymentAttempt(branch, checkout, undefined, onBeforeSave);
     try {
       const transaction = await attempt.current(method, tip, file, () => live.current);
       if (live.current) onSuccess(transaction);
     } catch (issue) { if (live.current) setError(issue instanceof Error ? issue.message : "บันทึกรายการไม่สำเร็จ กรุณาลองอีกครั้ง"); }
     finally { busy.current = false; if (live.current) { setPending(false); onBusy(false); } }
   }
-  const status = <>{error && <div className="error-box" role="alert">{error}{locked && <p>ลองบันทึกซ้ำด้วยรายการเดิม</p>}</div>}</>;
+  const status = <>{error && <div className="error-box" role="alert">{error}{locked && <p>ลองบันทึกซ้ำด้วยรายการเดิม</p>}</div>}
+    {error && locked && canReview && <button className="secondary-button" disabled={pending} onClick={onReview}>ตรวจสอบรายการค้าง</button>}</>;
   if (!scan) return <div className="modal" id="paymentModal"><div className="modal-backdrop" /><section className="payment-modal-card" role="dialog" aria-modal="true" aria-labelledby="paymentTitle">
     <div className="payment-kicker">ชำระเงิน</div><h2 id="paymentTitle">เลือกวิธีชำระเงิน</h2><div className="modal-amount-label">ยอดชำระ</div><div className="modal-amount">{money(total)}</div>
     <button className="payment-choice" disabled={pending} onClick={() => void pay("cash")}><span className="payment-choice-icon material-symbols-outlined">payments</span><span>{pending ? "กำลังบันทึก..." : "เงินสด"}</span></button>
@@ -49,7 +68,7 @@ export function PaymentPage({ branch, checkout, onCancel, onSuccess, onBusy, onS
   return <section id="qrPage" className="page"><div className="payment-page-card">
     <BackButton ariaLabel="กลับไปแก้ไขรายการ" disabled={pending || locked} onClick={() => { setScan(false); onScanChange(false); }} />
     <div className="page-kicker">ชำระเงิน</div><h1>สแกนจ่าย</h1><div className="qr-total">{money(total)}</div>
-    <div className="qr-box"><img className="truemoney-qr-image" src={`${import.meta.env.BASE_URL}qrTrueWall.png`} alt="QR Code ชำระเงิน TrueMoney ของ BKK CUTZ" /></div>
+    <div ref={qrBox} className="qr-box"><img className="truemoney-qr-image" src={`${import.meta.env.BASE_URL}qrTrueWall.png`} alt="QR Code ชำระเงิน TrueMoney ของ BKK CUTZ" /></div>
     <div className="payment-extras"><section className="payment-extra-block"><div className="payment-extra-head"><div><strong>ทิปช่าง</strong><small>กรอกเฉพาะกรณีลูกค้าโอนทิปเพิ่ม</small></div><button className="payment-extra-action" disabled={locked} onClick={() => setTipOpen(!tipOpen)}>{tipOpen ? "ปิดช่องทิป" : "+ เพิ่มทิป"}</button></div>
       {tipOpen && <div className="tip-entry"><div className="tip-quick-grid">{[20, 50, 100, 200].map((amount) => <button className={tip === amount ? "active" : ""} key={amount} disabled={locked} onClick={() => setTip(amount)}>{amount}</button>)}</div><label className="tip-input-shell"><span>฿</span><input aria-label="จำนวนทิป" type="number" min="0" step="1" value={tip || ""} disabled={locked} onChange={(event) => setTip(normalizedTip(event.target.value))} /></label></div>}
       <div className="payment-extra-summary"><span>ทิป</span><strong>{money(tip)}</strong></div><div className="payment-extra-summary grand"><span>ยอดรับรวม</span><strong>{money(total + tip)}</strong></div></section>

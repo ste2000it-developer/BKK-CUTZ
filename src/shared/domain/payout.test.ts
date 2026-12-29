@@ -5,6 +5,7 @@ import {
   createPayoutWriteData,
   getPayoutCycle,
   getPayoutCycleForWorkDate,
+  usePaidPayoutSnapshots,
 } from "./payout";
 
 describe("payout calculations", () => {
@@ -394,4 +395,42 @@ describe("payout calculations", () => {
     });
   });
 
+});
+describe("financial reconciliation regressions", () => {
+  const tx = (id: string, dateKey: string, tipAmount: number) => ({ id, barberId:"b", dateKey, services:[{price:101.01}], tipAmount });
+  it("offsets tip withdrawals across dates and keeps daily totals equal to period totals", () => {
+    const [row] = buildPayoutRows([tx("a","2026-01-10",0),tx("b","2026-01-11",100.01)],[],
+      [{id:"withdraw",barberId:"b",dateKey:"2026-01-10",amount:60.01,type:"tip"}]);
+    expect(row.tipAmount).toBe(40);
+    expect(row.commissionAmount).toBe(101.02);
+    expect(row.totalAmount).toBe(840);
+    for (const field of ["tipAmount","commissionAmount","guaranteeAmount","advanceAmount","totalAmount"] as const)
+      expect(row.dailyBreakdown.reduce((n,d) => n + Math.round(d[field]*100),0)).toBe(Math.round(row[field]*100));
+    expect(row.dailyBreakdown[1].tipAmount).toBe(40);
+    expect(row.dailyBreakdown[1].grossTipAmount).toBe(100.01);
+  });
+  it("carries excess tip withdrawals and regular advances and never pays a negative sum", () => {
+    const [row] = buildPayoutRows([tx("a","2026-01-10",20)],[],
+      [{id:"tip",barberId:"b",dateKey:"2026-01-11",amount:30,type:"tip"},{id:"advance",barberId:"b",dateKey:"2026-01-12",amount:500}], [{barberId:"b",amount:50}]);
+    expect(row).toMatchObject({tipAmount:0,currentAdvanceAmount:510,advanceAmount:400,advanceCarryoverAmount:160,totalAmount:0});
+    expect(row.dailyBreakdown.reduce((n,d) => n+d.totalAmount,0)).toBe(0);
+  });
+  it("rejects impossible dates, duplicate bills, duplicate advances and malformed money", () => {
+    expect(getPayoutCycleForWorkDate("2026-02-30")).toBeNull();
+    expect(() => buildPayoutRows([tx("a","2026-01-10",0),tx("a","2026-01-10",0)],[])).toThrow("ซ้ำ");
+    const advance = {id:"a",barberId:"b",dateKey:"2026-01-10",amount:20};
+    expect(() => buildPayoutRows([],[],[advance,advance])).toThrow("ซ้ำ");
+    expect(() => buildPayoutRows([tx("a","2026-01-10",NaN)],[])).toThrow();
+    expect(() => buildPayoutRows([],[],[{...advance,amount:-1}])).toThrow();
+    expect(buildPayoutRows([], [{barberId:"b",dateKey:"2026-01-10",attended:false}])).toEqual([]);
+  });
+  it("preserves paid history including paid-only barbers and frozen advance details", () => {
+    const cycle = getPayoutCycle(new Date(2026,0,16));
+    const [original] = buildPayoutRows([tx("a","2026-01-10",100)],[],[{id:"tip",barberId:"b",dateKey:"2026-01-10",amount:10,type:"tip"}]);
+    const snapshot = createPayoutWriteData(cycle, original, {uid:"admin"});
+    const live = buildPayoutRows([tx("other","2026-01-11",900)],[]);
+    const rows = usePaidPayoutSnapshots(live, new Map<string, Record<string, unknown>>([["b",snapshot],["old",{barberId:"old",totalAmount:350,status:"paid"}]]));
+    expect(rows.find(r=>r.barberId==="b")).toMatchObject({totalAmount:490,transactionIds:["a"],snapshotIncomplete:false,advances:[{id:"tip",amount:10}]});
+    expect(rows.find(r=>r.barberId==="old")).toMatchObject({totalAmount:350,snapshotIncomplete:true,dailyBreakdown:[]});
+  });
 });

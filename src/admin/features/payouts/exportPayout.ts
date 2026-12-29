@@ -1,5 +1,6 @@
 import ExcelJS from "exceljs";
-import type { PayoutCycle, PayoutRow } from "../../../shared/domain/payout";
+import { usePaidPayoutSnapshots, type PayoutCycle, type PayoutRow } from "../../../shared/domain/payout";
+import { satang, sumMoney } from "../../../shared/domain/money";
 import type { PayoutRecord } from "../../../shared/firebase/repositories/payouts";
 
 const colors = { ink: "FF171717", yellow: "FFFDC717", pale: "FFFFF8DC", muted: "FF666666", line: "FFCBD0D6", green: "FF167343", red: "FFB42318" };
@@ -53,35 +54,22 @@ function roundMoney(value: number): number {
 
 function buildBranchPayoutSummary(rows: readonly PayoutRow[]): BranchPayoutSummary[] {
   const byBranch = new Map<string, BranchPayoutSummary>();
-
-  rows.forEach((row) => {
-    row.dailyBreakdown.forEach((day) => {
-      const branchNames = Array.from(
-        new Set((day.branches || []).map((name) => String(name || "").trim()).filter(Boolean)),
-      );
-      const branches = branchNames.length > 0 ? branchNames : ["ไม่ระบุสาขา"];
-      const divisor = Math.max(1, branches.length);
-
-      branches.forEach((branchName) => {
-        const current = byBranch.get(branchName) || {
-          branchName,
-          commissionAmount: 0,
-          guaranteeAmount: 0,
-          tipAmount: 0,
-          advanceAmount: 0,
-          totalAmount: 0,
-        };
-
-        // Historical daily payout rows may only tell us that one day touched
-        // multiple branches, without a finer split. Divide that day's money
-        // evenly so branch totals stay additive and never double-count payout.
-        current.commissionAmount += Number(day.commissionAmount || 0) / divisor;
-        current.guaranteeAmount += Number(day.guaranteeAmount || 0) / divisor;
-        current.tipAmount += Number(day.tipAmount || 0) / divisor;
-        current.advanceAmount += Number(day.advanceAmount || 0) / divisor;
-        current.totalAmount += Number(day.totalAmount || 0) / divisor;
-        byBranch.set(branchName, current);
-      });
+  const add = (branchName: string, day: Pick<PayoutRow, "commissionAmount" | "guaranteeAmount" | "tipAmount" | "advanceAmount" | "totalAmount">) => {
+    const current = byBranch.get(branchName) || { branchName, commissionAmount: 0, guaranteeAmount: 0, tipAmount: 0, advanceAmount: 0, totalAmount: 0 };
+    for (const key of ["commissionAmount", "guaranteeAmount", "tipAmount", "advanceAmount", "totalAmount"] as const)
+      current[key] = (satang(current[key]) + satang(day[key])) / 100;
+    byBranch.set(branchName, current);
+  };
+  rows.forEach(row => {
+    // A historical receipt with incomplete daily detail is kept as an explicitly
+    // unallocated total instead of inventing a branch or altering paid amounts.
+    if (row.snapshotIncomplete) { add("ไม่ระบุสาขา (บันทึกเดิม)", row); return; }
+    row.dailyBreakdown.forEach(day => {
+      const names = [...new Set(day.branches.map(name => name.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, "th"));
+      // No historical per-branch split exists; group shared days, do not claim
+      // that half of a person's commission/guarantee belonged to either branch.
+      const name = names.length > 1 ? "หลายสาขา: " + names.join(" / ") : names[0] || "ไม่ระบุสาขา";
+      add(name, day);
     });
   });
 
@@ -97,7 +85,8 @@ function buildBranchPayoutSummary(rows: readonly PayoutRow[]): BranchPayoutSumma
     .sort((a, b) => a.branchName.localeCompare(b.branchName, "th"));
 }
 
-export function buildPayoutWorkbook(cycle: PayoutCycle, rows: readonly PayoutRow[], paidRecords: ReadonlyMap<string, PayoutRecord>) {
+export function buildPayoutWorkbook(cycle: PayoutCycle, inputRows: readonly PayoutRow[], paidRecords: ReadonlyMap<string, PayoutRecord>) {
+  const rows = usePaidPayoutSnapshots(inputRows, paidRecords);
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "BKK-CUTZ";
   const summary = workbook.addWorksheet("สรุปยอดช่าง");
@@ -154,7 +143,7 @@ export function buildPayoutWorkbook(cycle: PayoutCycle, rows: readonly PayoutRow
     };
     sheet.headerFooter.oddFooter = "&LBKK-CUTZ&Rหน้า &P / &N";
   }
-  const grand = rows.reduce((sum, row) => sum + row.totalAmount, 0);
+  const grand = sumMoney(rows.map(row => row.totalAmount));
   const paidCount = rows.filter((row) => paidRecords.has(row.barberId)).length;
   heading(summary, 4, 1, 10, `ช่าง ${rows.length} คน  •  จ่ายแล้ว ${paidCount}  •  รอจ่าย ${rows.length - paidCount}  •  คลิกชื่อช่างดูรายละเอียด`, "FFFFFFFF", 12);
 
@@ -177,7 +166,9 @@ export function buildPayoutWorkbook(cycle: PayoutCycle, rows: readonly PayoutRow
     const tipAdvText = row.tipAdvanceAmount && row.tipAdvanceAmount > 0 ? `  •  เบิกทิปเงินสด ${row.tipAdvanceAmount} บ.` : "";
     const carryText = row.advanceCarryoverAmount > 0 ? `  •  ค้างยกไปรอบหน้า ${row.advanceCarryoverAmount} บ.` : "";
     heading(sheet, 4, 1, 8, `${row.barberName} (${row.barberId})  •  ${paid ? "จ่ายแล้ว" : "รอจ่าย"}  •  ${row.workDays} วัน / ${row.transactionCount} รายการ${tipAdvText}${carryText}`, "FFFFFFFF", 12, paid ? colors.green : colors.ink);
-    for (const day of row.dailyBreakdown) {
+    if (row.snapshotIncomplete) {
+      sheet.addRow(["ยอดบันทึกเดิม", "รายละเอียดรายวันไม่ครบ", row.transactionCount, row.commissionAmount, row.guaranteeAmount, row.tipAmount, row.advanceAmount, row.totalAmount]);
+    } else for (const day of row.dailyBreakdown) {
       sheet.addRow([thaiDate(day.dateKey), day.branches.join(" · ") || "–", day.transactionCount, day.commissionAmount, day.guaranteeAmount, day.tipAmount, day.advanceAmount, day.totalAmount]);
     }
   }
@@ -237,7 +228,7 @@ export function buildPayoutWorkbook(cycle: PayoutCycle, rows: readonly PayoutRow
     }
     heading(sheet, total.number + 2, 1, end, "ตรวจยอด: (ค่ามือ + ประกันมือ + ทิป) - หักเบิกล่วงหน้าที่หักได้ในรอบนี้ = รวมจ่ายสุทธิ • ยอดเบิกส่วนเกินจะยกไปรอบถัดไป", "FFFFFFFF", 11);
     sheet.getRow(total.number + 2).height = 30;
-    heading(sheet, total.number + 3, 1, end, isBranchSummary ? "กรณีข้อมูลเก่าระบุหลายสาขาในวันเดียวโดยไม่มีสัดส่วนแยก ระบบแบ่งยอดวันนั้นเท่า ๆ กันเพื่อไม่ให้นับซ้ำ" : "ยอดตามหน้าจ่ายเงินช่าง ณ เวลาส่งออก • ประกันมือคือยอดเติมให้ถึงขั้นต่ำรายวัน", "FFFFFFFF", 10, colors.muted);
+    heading(sheet, total.number + 3, 1, end, isBranchSummary ? "วันที่ทำงานหลายสาขาที่ไม่มีสัดส่วนจริง จะแสดงเป็นกลุ่มหลายสาขา • บันทึกเดิมที่รายละเอียดไม่ครบแยกเป็นยอดไม่ระบุสาขา" : "ยอดตามหน้าจ่ายเงินช่าง ณ เวลาส่งออก • ประกันมือคือยอดเติมให้ถึงขั้นต่ำรายวัน", "FFFFFFFF", 10, colors.muted);
     sheet.getRow(total.number + 3).height = 28;
     if (!isSummary) {
       const link = sheet.getCell(total.number + 4, 1);

@@ -13,6 +13,18 @@ describe("daily cash closing", () => {
     expect(summary.expectedCash).toBe(7500);
     expect(cashDifference(actual, summary.expectedCash)).toBe(difference);
   });
+  it("excludes voided and legacy cancelled cash bills from closing", () => {
+    const summary = calculateCashClosing("b", scope.dateKey, [
+      { ...sale, grandTotal: 400 },
+      { ...sale, id: "void", grandTotal: 100, status: "voided" },
+      { ...sale, id: "legacy-cancelled", grandTotal: 100, status: "cancelled" },
+      { ...sale, id: "legacy-void-marker", grandTotal: 100, voidedAt: "2026-10-09T09:00:00Z" },
+      { ...sale, id: "scan", grandTotal: 100, paymentMethod: "scan" },
+    ], [], []);
+    expect(summary.cashSales).toBe(400);
+    expect(summary.expectedCash).toBe(400);
+    expect(cashDifference(400, summary.expectedCash)).toBe(0);
+  });
   it("allows scan-only days with zero actual cash and does not deduct unwithdrawn transfer tips", () => {
     const summary = calculateCashClosing("b", scope.dateKey, [{ ...sale, paymentMethod: "scan", tipAmount: 300 }], [], []);
     expect(summary.expectedCash).toBe(0); expect(cashDifference(0, summary.expectedCash)).toBe(0);
@@ -47,4 +59,9 @@ describe("daily cash closing", () => {
     expect(() => calculateCashClosing("", scope.dateKey, [], [], [])).toThrow();
     expect(() => calculateCashClosing("b", "2026-02-30", [], [], [])).toThrow();
   });
+});
+
+it("matches the recorded receipt total even for legacy cash sales with tips and no grandTotal", () => {
+  const row = { ...sale, grandTotal: undefined, serviceTotal: 100.01, total: 999, tipAmount: 5.02 };
+  expect(calculateCashClosing("b", scope.dateKey, [row], [], []).cashSales).toBe(105.03);
 });

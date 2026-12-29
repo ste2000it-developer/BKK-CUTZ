@@ -1,0 +1,19 @@
+rules_version = '2';
+// SYNTHETIC LOCAL ACCEPTANCE ONLY. Production Storage rules are not in this repository.
+// Deliberately restrict the simulated upload to fixed demo accounts and branch paths.
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /payment_slips/{branchId}/{dateKey}/{filename} {
+      function fixtureOwner() {
+        return request.auth != null && request.auth.uid == "acceptance-cashier" && branchId == "acceptance-one";
+      }
+      allow read: if fixtureOwner() || (request.auth != null && request.auth.uid == "acceptance-admin");
+      allow create: if fixtureOwner() && request.resource.size > 0 && request.resource.size <= 10 * 1024 * 1024
+        && request.resource.contentType == "image/jpeg"
+        && request.resource.metadata.branchId == branchId
+        && filename == request.resource.metadata.transactionId + ".jpg";
+      allow update, delete: if false;
+    }
+    match /{allPaths=**} { allow read, write: if false; }
+  }
+}

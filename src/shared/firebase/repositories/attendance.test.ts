@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
-const mock = vi.hoisted(() => ({ set: vi.fn(), get: vi.fn(async () => ({ exists: (): boolean => false })), commit: vi.fn(async () => {}), setDoc: vi.fn(async () => {}), loadCash: vi.fn() }));
-vi.mock("../client", () => ({ db: {} }));
+const mock = vi.hoisted(() => ({ set: vi.fn(), get: vi.fn(async () => ({ exists: (): boolean => false })), commit: vi.fn(async () => {}), setDoc: vi.fn(async () => {}), loadCash: vi.fn(), callClose: vi.fn(), callPush: vi.fn() }));
+vi.mock("../client", () => ({ app: "APP", db: {} }));
+vi.mock("firebase/functions", () => ({ getFunctions: vi.fn(() => "FUNCTIONS"), httpsCallable: (_f: unknown, name: string) => name === "closeStore" ? mock.callClose : mock.callPush }));
 vi.mock("./cash-closing", () => ({ loadCashClosingSummary: mock.loadCash }));
 vi.mock("firebase/firestore", () => ({
   collection: vi.fn(), getDocs: vi.fn(), onSnapshot: vi.fn(), query: vi.fn(), where: vi.fn(),
@@ -14,7 +15,7 @@ const branch = { id: "b", name: "สาขา", serviceGroup: "g" };
 const barber = { id: "a", name: "ช่าง" };
 const date = bangkokBusinessDate();
 const cash: CashClosingInput = { summary: { branchId: "b", businessDate: date, cashSales: 8500, shopExpenses: 700, cashTipWithdrawals: 300, expectedCash: 7500 }, actualCash: 7450 };
-beforeEach(() => { vi.clearAllMocks(); mock.loadCash.mockResolvedValue(cash.summary); });
+beforeEach(() => { vi.clearAllMocks(); mock.callClose.mockResolvedValue({ data: { id: "b_" + date, notificationId: "store-closed_b_" + date, alreadyClosed: false } }); mock.callPush.mockResolvedValue({}); });
 it.each(["pin", "rfid"] as const)("atomically writes check-in and notification (%s)", async (method) => {
   await saveCheckIn(branch, barber, method, "2026-10-02");
   const fields = { barberId: "a", barberName: "ช่าง", branchId: "b", branchName: "สาขา", dateKey: "2026-10-02", active: true,
@@ -25,24 +26,23 @@ it.each(["pin", "rfid"] as const)("atomically writes check-in and notification (
     ["admin_notifications/attendance-checkin_2026-10-02_b_a", { id: "attendance-checkin_2026-10-02_b_a", type: "attendance_checkin", attendanceId: "2026-10-02_b_a", barberId: "a", barberName: "ช่าง", branchId: "b", branchName: "สาขา", eventAt: "SERVER_TIME", createdAt: "SERVER_TIME", read: false, message: "ช่าง เข้างานแล้ว" }],
   ]); expect(mock.commit).toHaveBeenCalledOnce();
 });
-it("closes presence and attendance without erasing check-in; records daily closing", async () => {
+it("sends the actual cash, confirmed summary and closer to the trusted callable", async () => {
   await saveStoreClosing(branch, [barber], barber, date, cash);
-  expect(mock.set).toHaveBeenCalledWith("barber_presence/a", { active: false, checkOutAt: "SERVER_TIME", updatedAt: "SERVER_TIME", checkOutReason: "store_closed" }, { merge: true });
-  expect(mock.set).toHaveBeenCalledWith(`barber_attendance/${date}_b_a`, expect.objectContaining({ attended: true, active: false, checkOutReason: "store_closed" }), { merge: true });
-  expect(mock.set).toHaveBeenCalledWith(`daily_closings/b_${date}`, { id: `b_${date}`, ...cash.summary, actualCash: 7450, difference: -50, cashClosingVersion: 1, branchName: "สาขา", dateKey: date, closedByBarberId: "a", closedByBarberName: "ช่าง", closedAt: "SERVER_TIME", closedBarberCount: 1 });
-  expect(mock.commit).toHaveBeenCalledOnce();
-});
-it("refuses existing closings before writing presence or replacing history", async () => {
-  mock.get.mockResolvedValueOnce({ exists: () => true });
-  await expect(saveStoreClosing(branch, [barber], barber, date, cash)).rejects.toThrow("ประวัติปิดร้าน");
+  expect(mock.callClose).toHaveBeenCalledWith({ branchId: "b", dateKey: date, closerId: "a", closerName: "ช่าง", summary: cash.summary, actualCash: 7450 });
   expect(mock.set).not.toHaveBeenCalled(); expect(mock.commit).not.toHaveBeenCalled();
+  expect(mock.callPush).toHaveBeenCalledWith({ notificationId: "store-closed_b_" + date });
+});
+it("refuses an existing different closing reported by the server", async () => {
+  mock.callClose.mockRejectedValueOnce(new Error("ประวัติปิดร้าน"));
+  await expect(saveStoreClosing(branch, [barber], barber, date, cash)).rejects.toThrow("ประวัติปิดร้าน");
+  expect(mock.set).not.toHaveBeenCalled(); expect(mock.callPush).not.toHaveBeenCalled();
 });
 it("refuses stale summaries and incomplete reads without checkout writes", async () => {
-  mock.loadCash.mockResolvedValueOnce({ ...cash.summary, cashSales: 9000, expectedCash: 8000 });
+  mock.callClose.mockRejectedValueOnce(new Error("รายการเงินสดเปลี่ยน"));
   await expect(saveStoreClosing(branch, [barber], barber, date, cash)).rejects.toThrow("รายการเงินสดเปลี่ยน");
-  mock.loadCash.mockRejectedValueOnce(new Error("offline"));
+  mock.callClose.mockRejectedValueOnce(new Error("offline"));
   await expect(saveStoreClosing(branch, [barber], barber, date, cash)).rejects.toThrow("offline");
-  expect(mock.set).not.toHaveBeenCalled();
+  expect(mock.set).not.toHaveBeenCalled(); expect(mock.callPush).not.toHaveBeenCalled();
 });
 it.each([NaN, Infinity, -1])("rejects invalid actual cash %s", async (actualCash) => {
   await expect(saveStoreClosing(branch, [barber], barber, date, { ...cash, actualCash })).rejects.toThrow();
@@ -54,9 +54,9 @@ it("rejects another day or branch", async () => {
   expect(mock.set).not.toHaveBeenCalled();
 });
 it("propagates an atomic commit failure so the caller cannot report a successful close", async () => {
-  mock.commit.mockRejectedValueOnce(new Error("commit failed"));
+  mock.callClose.mockRejectedValueOnce(new Error("commit failed"));
   await expect(saveStoreClosing(branch, [barber], barber, date, cash)).rejects.toThrow("commit failed");
-  expect(mock.commit).toHaveBeenCalledOnce();
+  expect(mock.callPush).not.toHaveBeenCalled();
 });
 it("keeps ESP32 reader result document and field names", async () => {
   await saveReaderResult("b", { id: "reader", scanId: " scan ", cardUid: "AA" }, { status: "success", barber, message: "ช่าง เข้างานแล้ว" });
@@ -83,28 +83,21 @@ it("uses the actual branch and barber in notification identity and content", asy
   expect(mock.set).toHaveBeenCalledWith("admin_notifications/attendance-checkin_2026-10-03_other_second", expect.objectContaining({ branchId: "other", branchName: "สาขาอื่น", barberId: "second", message: "ช่างคนที่สอง เข้างานแล้ว" }));
 });
 
-it("creates exactly one closing notification in the same commit as closing and checkout", async () => {
+it("accepts an identical retry confirmation without a direct write or duplicate notification creation", async () => {
+  mock.callClose.mockResolvedValueOnce({ data: { id: "b_" + date, notificationId: "store-closed_b_" + date, alreadyClosed: true } });
   await saveStoreClosing(branch, [barber], barber, date, cash);
-  const notifications = mock.set.mock.calls.filter(([ref]) => ref.startsWith("admin_notifications/"));
-  expect(notifications).toEqual([["admin_notifications/store-closed_b_" + date, {
-    id: "store-closed_b_" + date, type: "store_closed", closingId: "b_" + date,
-    barberId: "a", barberName: "ช่าง", branchId: "b", branchName: "สาขา",
-    eventAt: "SERVER_TIME", createdAt: "SERVER_TIME", read: false, message: "ช่าง ปิดร้านแล้ว",
-  }]]);
-  expect(mock.commit).toHaveBeenCalledOnce();
+  expect(mock.set).not.toHaveBeenCalled(); expect(mock.callPush).toHaveBeenCalledOnce();
 });
-it("uses the actual branch and closer for store closing notifications", async () => {
+it("uses the actual branch and closer in the trusted request", async () => {
   const otherBranch = { ...branch, id: "other", name: "สาขาอื่น" };
   const closer = { id: "second", name: "ผู้ปิดร้านอีกคน" };
   const otherCash = { ...cash, summary: { ...cash.summary, branchId: "other" } };
-  mock.loadCash.mockResolvedValueOnce(otherCash.summary);
+  mock.callClose.mockResolvedValueOnce({ data: { id: "other_" + date, notificationId: "store-closed_other_" + date, alreadyClosed: false } });
   await saveStoreClosing(otherBranch, [closer, barber], closer, date, otherCash);
-  expect(mock.set).toHaveBeenCalledWith("admin_notifications/store-closed_other_" + date,
-    expect.objectContaining({ type: "store_closed", branchId: "other", branchName: "สาขาอื่น",
-      barberId: "second", barberName: "ผู้ปิดร้านอีกคน", message: "ผู้ปิดร้านอีกคน ปิดร้านแล้ว" }));
+  expect(mock.callClose).toHaveBeenCalledWith(expect.objectContaining({ branchId: "other", closerId: "second", closerName: "ผู้ปิดร้านอีกคน" }));
 });
-it("does not write a notification if the closing existence check fails", async () => {
-  mock.get.mockRejectedValueOnce(new Error("permission denied"));
-  await expect(saveStoreClosing(branch, [barber], barber, date, cash)).rejects.toThrow("permission denied");
-  expect(mock.set).not.toHaveBeenCalled(); expect(mock.commit).not.toHaveBeenCalled();
+it("does not report success or push if the returned closing identity is wrong", async () => {
+  mock.callClose.mockResolvedValueOnce({ data: { id: "wrong", notificationId: "wrong" } });
+  await expect(saveStoreClosing(branch, [barber], barber, date, cash)).rejects.toThrow("ไม่สามารถยืนยัน");
+  expect(mock.callPush).not.toHaveBeenCalled();
 });

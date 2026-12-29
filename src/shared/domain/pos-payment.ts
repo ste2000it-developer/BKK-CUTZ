@@ -1,4 +1,4 @@
-import { calculatePosServiceTotal, type SelectedService } from "./pos-services";
+import { calculatePosServiceTotal, MAX_POS_SERVICES_PER_BILL, type SelectedService } from "./pos-services";
 import { localDateKey, type Barber, type PosBranch } from "./pos-attendance";
 
 export type PaymentMethod = "cash" | "scan";
@@ -18,6 +18,7 @@ export function createTransactionId(): string {
 }
 export function makeTransaction(branch: PosBranch, checkout: Checkout, method: PaymentMethod, tip: unknown, id: string, now = new Date()): PosTransaction {
   if (!checkout.services.length) throw new Error("กรุณาเลือกบริการ");
+  if (checkout.services.length > MAX_POS_SERVICES_PER_BILL) throw new Error(`เลือกบริการได้ไม่เกิน ${MAX_POS_SERVICES_PER_BILL} รายการต่อบิล`);
   const services = checkout.services.map((row) => ({ ...row }));
   const serviceTotal = calculatePosServiceTotal(services);
   const tipAmount = method === "scan" ? normalizedTip(tip) : 0;

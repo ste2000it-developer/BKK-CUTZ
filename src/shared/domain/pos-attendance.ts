@@ -1,3 +1,5 @@
+import { bangkokBusinessDate } from "./cash-closing";
+
 export type PosBranch = { id: string; name: string; serviceGroup: string };
 export type Barber = { id: string; name: string; pin?: string | number; rfidUid?: string };
 export type Presence = { barberId: string; active: boolean; dateKey: string };
@@ -5,7 +7,7 @@ export type ReaderScan = { id: string; scanId: string; cardUid: string };
 export type ReaderResult = { status: "success" | "already_active" | "error"; barber: Barber | null; message: string };
 
 export function localDateKey(now = new Date()): string {
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  return bangkokBusinessDate(now);
 }
 
 export function attendanceId(branchId: string, barberId: string, dateKey: string): string {

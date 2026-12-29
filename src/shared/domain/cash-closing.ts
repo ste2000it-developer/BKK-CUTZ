@@ -1,3 +1,5 @@
+import { isVoidedTransaction } from "./transaction-status";
+import { recordedSaleSatang } from "./pos-history";
 import type { TransactionHistoryRecord } from "../firebase/repositories/transactions";
 import type { ShopExpenseRecord } from "../firebase/repositories/shop-expenses";
 import type { BarberAdvanceRecord } from "../firebase/repositories/advances";
@@ -42,8 +44,8 @@ export function calculateCashClosing(branchId: string, businessDate: string,
     if (!Number.isSafeInteger(next)) throw new Error("ยอดรวมเกินขอบเขตที่รองรับ");
     return next;
   }, 0);
-  const sales = sum(transactions.filter((row) => matches(row) && row.paymentMethod === "cash")
-    .map((row) => row.grandTotal ?? row.total ?? row.serviceTotal!));
+  const sales = sum(transactions.filter((row) => matches(row) && row.paymentMethod === "cash" && !isVoidedTransaction(row))
+    .map((row) => recordedSaleSatang(row) / 100));
   // The existing shop-expense flow always withdraws cash from the till.
   const shop = sum(expenses.filter(matches).map((row) => row.amount));
   // Only POS tip withdrawals represent cash handed out. Transfer tips on sales

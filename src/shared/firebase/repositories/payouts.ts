@@ -1,21 +1,28 @@
 import {
   collection,
-  doc,
-  getDocs,
+  getDocsFromServer,
   query,
-  runTransaction,
-  serverTimestamp,
   where,
 } from "firebase/firestore";
+import { getPreviousPayoutCarryovers } from "../../domain/payout";
+export { getPreviousPayoutCarryovers } from "../../domain/payout";
 import type {
   PayoutAttendance,
   PayoutCarryoverSource,
   PayoutTransaction,
   PayoutWriteData,
 } from "../../domain/payout";
-import { db } from "../client";
+import { app, db } from "../client";
+import { getFunctions, httpsCallable } from "firebase/functions";
 
 import { listBarberAdvances, type BarberAdvanceRecord } from "./advances";
+import { listLateSales, type LateReceipt } from "./pending-sale-review";
+
+function mergePayrollSources<T extends PayoutTransaction & {id:string}>(original:T[],late:LateReceipt[]) {
+  const combined=[...original,...late.filter(row=>row.payoutMode==="unpaid_include")];
+  if(new Set(combined.map(row=>row.id)).size!==combined.length)throw new Error("พบเลขบิลซ้ำระหว่างยอดเดิมและยอดตกหล่น");
+  return combined;
+}
 
 export type FirestoreRecord = {
   id: string;
@@ -73,52 +80,25 @@ export function mapFirestoreRecords<T extends object>(
   documents: readonly SnapshotLike<T>[],
 ): Array<T & { id: string }> {
   return documents.map((snapshot) => ({
-    id: snapshot.id,
     ...snapshot.data(),
+    id: snapshot.id,
   }));
 }
 
-export function getPreviousPayoutCarryovers(
-  payouts: readonly PayoutRecord[],
-  currentPayoutCycleId: string,
-): PayoutCarryoverSource[] {
-  const latestByBarber = new Map<string, PayoutRecord>();
-
-  payouts.forEach((record) => {
-    if (record.status && record.status !== "paid") return;
-
-    const barberId = String(record.barberId || "").trim();
-    const cycleId = String(record.payoutCycleId || record.payoutDate || "").trim();
-    if (!barberId || !cycleId || cycleId >= currentPayoutCycleId) return;
-
-    const existing = latestByBarber.get(barberId);
-    const existingCycle = String(existing?.payoutCycleId || existing?.payoutDate || "");
-    if (!existing || cycleId > existingCycle) latestByBarber.set(barberId, record);
-  });
-
-  return Array.from(latestByBarber.entries())
-    .map(([barberId, record]) => {
-      const explicit = Number(record.advanceCarryoverAmount);
-      const legacyNegative = Math.max(0, -Number(record.totalAmount || 0));
-      const amount = Number.isFinite(explicit) ? Math.max(0, explicit) : legacyNegative;
-      return { barberId, amount: Math.round(amount * 100) / 100 };
-    })
-    .filter((item) => item.amount > 0);
-}
-
 export async function listPayoutCycleSources(): Promise<PayoutCycleSources> {
-  const [transactionSnapshot, attendanceSnapshot, payoutSnapshot, advanceSnapshot] =
+  const [transactionSnapshot, attendanceSnapshot, payoutSnapshot, advanceSnapshot, late] =
     await Promise.all([
-      getDocs(collection(db, "transactions")),
-      getDocs(collection(db, "barber_attendance")),
-      getDocs(collection(db, "barber_payouts")),
-      getDocs(collection(db, "barber_advances")).catch(() => ({ docs: [] as any[] })),
+      getDocsFromServer(collection(db, "transactions")),
+      getDocsFromServer(collection(db, "barber_attendance")),
+      getDocsFromServer(collection(db, "barber_payouts")),
+      getDocsFromServer(collection(db, "barber_advances")),
+      listLateSales("0001-01-01","9999-12-31"),
     ]);
 
   return {
-    transactions: mapFirestoreRecords<PayoutTransaction>(
+    transactions: mergePayrollSources(mapFirestoreRecords<PayoutTransaction>(
       transactionSnapshot.docs,
-    ),
+    ),late),
     attendance: mapFirestoreRecords<PayoutAttendance>(
       attendanceSnapshot.docs,
     ),
@@ -142,25 +122,26 @@ export async function loadPayoutCycleData(
     where("dateKey", ">=", startKey),
     where("dateKey", "<=", endKey),
   );
-  const [transactionSnapshot, attendanceSnapshot, payoutSnapshot, advances] =
+  const [transactionSnapshot, attendanceSnapshot, payoutSnapshot, advances, late] =
     await Promise.all([
-      getDocs(transactionQuery),
-      getDocs(attendanceQuery),
-      getDocs(collection(db, "barber_payouts")),
+      getDocsFromServer(transactionQuery),
+      getDocsFromServer(attendanceQuery),
+      getDocsFromServer(collection(db, "barber_payouts")),
       listBarberAdvances(startKey, endKey),
+      listLateSales(startKey,endKey),
     ]);
 
   const payouts = mapFirestoreRecords(payoutSnapshot.docs) as PayoutRecord[];
 
   return {
-    transactions: mapFirestoreRecords<PayoutTransaction>(
+    transactions: mergePayrollSources(mapFirestoreRecords<PayoutTransaction>(
       transactionSnapshot.docs,
-    ),
+    ),late),
     attendance: mapFirestoreRecords<PayoutAttendance>(
       attendanceSnapshot.docs,
     ),
     paidPayouts: payouts.filter(
-      (record) => String(record.payoutCycleId || record.payoutDate || "") === payoutCycleId,
+      (record) => (!record.status || record.status === "paid") && String(record.payoutCycleId || record.payoutDate || "") === payoutCycleId,
     ),
     advances,
     previousCarryovers: getPreviousPayoutCarryovers(payouts, payoutCycleId),
@@ -168,7 +149,7 @@ export async function loadPayoutCycleData(
 }
 
 export async function listPayoutHistory(): Promise<PayoutRecord[]> {
-  const snapshot = await getDocs(collection(db, "barber_payouts"));
+  const snapshot = await getDocsFromServer(collection(db, "barber_payouts"));
   return mapFirestoreRecords(snapshot.docs);
 }
 
@@ -176,17 +157,13 @@ export async function savePayoutRecord(
   payoutId: string,
   data: PayoutWriteData,
 ): Promise<void> {
-  const payoutRef = doc(db, "barber_payouts", payoutId);
-
-  await runTransaction(db, async (transaction) => {
-    await createPayoutIfMissing(
-      async () => (await transaction.get(payoutRef)).exists(),
-      () => {
-        transaction.set(payoutRef, {
-          ...data,
-          paidAt: serverTimestamp(),
-        });
-      },
-    );
-  });
+  const call = httpsCallable<{ id: string; receipt: PayoutWriteData }, { id: string; alreadySaved: boolean }>(getFunctions(app, "asia-southeast1"), "recordPayout");
+  try {
+    const result = await call({ id: payoutId, receipt: data });
+    if (result.data.id !== payoutId) throw new Error("ไม่สามารถยืนยันผลการบันทึกจ่ายได้");
+    if (result.data.alreadySaved) throw new PayoutAlreadyExistsError();
+  } catch (error) {
+    if ((error as { code?: string })?.code === "functions/already-exists") throw new PayoutAlreadyExistsError();
+    throw error;
+  }
 }

@@ -2,6 +2,7 @@ import { useAdminDialog } from "../../components/useAdminDialog";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AppSelect } from "../../components/AppSelect";
 import { AdminDateNavigator } from "../../components/AdminDateNavigator";
+import { satang, sumMoney } from "../../../shared/domain/money";
 import { bangkokBusinessDate } from "../../../shared/domain/cash-closing";
 import { listBranches, type BranchRecord } from "../../../shared/firebase/repositories/branches";
 import { listBarberAdvances, type BarberAdvanceRecord } from "../../../shared/firebase/repositories/advances";
@@ -47,7 +48,7 @@ function normalizeExpenses(expenses: ShopExpenseRecord[]): Withdrawal[] {
     branchId: item.branchId,
     branchName: item.branchName || item.branchId,
     barberName: item.barberName || item.barberId || "ไม่ระบุชื่อ",
-    amount: Number(item.amount),
+    amount: satang(item.amount) / 100,
     reason: item.reason || "ซื้อของร้าน",
     note: item.note || "",
     createdAt: item.createdAt,
@@ -68,7 +69,7 @@ function normalizeTipWithdrawals(advances: BarberAdvanceRecord[]): Withdrawal[] 
       branchId: item.branchId || "",
       branchName: item.branchName || item.branchId || "ไม่ระบุสาขา",
       barberName: item.barberName || item.barberId || "ไม่ระบุชื่อ",
-      amount: Number(item.amount),
+      amount: satang(item.amount) / 100,
       reason: item.reason || "เบิกทิปเงินสด",
       note: item.note || "",
       createdAt: item.createdAt,
@@ -147,11 +148,11 @@ export function WithdrawalsPage() {
     [branchMatches, typeFilter],
   );
 
-  const total = filtered.reduce((sum, row) => sum + row.amount, 0);
+  const total = sumMoney(filtered.map(row => row.amount));
   // The two breakdown shortcuts always show the full amounts for the
   // selected branch/search, so switching tabs doesn't falsely show zero.
-  const tipTotal = branchMatches.filter((row) => row.kind === "tip").reduce((sum, row) => sum + row.amount, 0);
-  const purchaseTotal = branchMatches.filter((row) => row.kind === "purchase").reduce((sum, row) => sum + row.amount, 0);
+  const tipTotal = sumMoney(branchMatches.filter(row => row.kind === "tip").map(row => row.amount));
+  const purchaseTotal = sumMoney(branchMatches.filter(row => row.kind === "purchase").map(row => row.amount));
   const chosenIndex = selectedKey ? filtered.findIndex((row) => row.key === selectedKey) : -1;
   const chosen = chosenIndex >= 0 ? filtered[chosenIndex] : null;
 

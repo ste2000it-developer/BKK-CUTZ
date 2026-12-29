@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import ExcelJS from "exceljs";
-import { buildPayoutRows, getPayoutCycle } from "../../../shared/domain/payout";
+import { buildPayoutRows, getPayoutCycle, createPayoutWriteData } from "../../../shared/domain/payout";
 import { buildPayoutWorkbook } from "./exportPayout";
 
 describe("payout Excel export", () => {
@@ -8,7 +8,9 @@ describe("payout Excel export", () => {
     const rows = buildPayoutRows([
       { id: "t1", barberId: "b1", barberName: "ช่างหนึ่ง", dateKey: "2026-10-02", branchName: "รังสิต", services: [{ price: 300 }], tipAmount: 50.5 },
     ], [{ barberId: "b2", barberName: "=ชื่อช่าง", dateKey: "2026-10-03", branchName: "รังสิต" }]);
-    const book = buildPayoutWorkbook(getPayoutCycle(new Date(2026, 9, 16)), rows, new Map([["b1", { id: "paid" }]]));
+    const cycle = getPayoutCycle(new Date(2026, 9, 16));
+    const saved = createPayoutWriteData(cycle, rows.find(r => r.barberId === "b1")!, { uid: "admin" });
+    const book = buildPayoutWorkbook(cycle, rows, new Map([["b1", { id: "paid", ...saved }]]));
     const loaded = new ExcelJS.Workbook();
     await loaded.xlsx.load(await book.xlsx.writeBuffer());
     const summary = loaded.getWorksheet("สรุปยอดช่าง")!;
@@ -58,4 +60,18 @@ describe("payout Excel export", () => {
     expect(new Set(sheets.map((name) => name.toLowerCase())).size).toBe(9);
     expect(sheets.every((name) => name.length <= 31 && !/[\\/*?:\[\]]/.test(name))).toBe(true);
   });
+});
+
+it("uses the saved amount even if live sources change, and groups unattributed multi-branch earnings", () => {
+  const cycle = getPayoutCycle(new Date(2026, 9, 16));
+  const paid = buildPayoutRows([], [{ barberId: "paid", barberName:"Paid", dateKey:"2026-10-03", branchName:"A" }])[0];
+  const saved = createPayoutWriteData(cycle, paid, {uid:"admin"});
+  const live = buildPayoutRows([], [{barberId:"paid",dateKey:"2026-10-04"},{barberId:"paid",dateKey:"2026-10-05"},
+    {barberId:"multi",dateKey:"2026-10-03",branchName:"A"},{barberId:"multi",dateKey:"2026-10-03",branchName:"B"}]);
+  const book = buildPayoutWorkbook(cycle, live, new Map([["paid",{id:"p",...saved}]]));
+  const summary = book.getWorksheet("สรุปยอดช่าง")!;
+  expect([summary.getCell("I9").value,summary.getCell("I10").value]).toEqual([400,400]);
+  const branches = book.getWorksheet("สรุปยอดสาขา")!;
+  expect([branches.getCell("A9").value,branches.getCell("A10").value]).toContain("หลายสาขา: A / B");
+  expect(branches.getCell("F11").value).toEqual({formula:"SUM(F9:F10)",result:800});
 });

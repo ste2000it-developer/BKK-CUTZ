@@ -44,7 +44,7 @@ After starting the Vite server, open `http://localhost:5173/BKK-CUTZ/`. The logi
 
 ## GitHub Pages
 
-The workflow in `.github/workflows/deploy.yml` builds and deploys the `main` branch. In repository settings, set **Pages > Build and deployment > Source** to **GitHub Actions**. Add these repository Actions variables under **Settings > Secrets and variables > Actions > Variables**:
+The proposed release workflow in `.github/workflows/deploy.yml` requires an explicitly approved, fully passing exact commit on `main`, after coordinated Firebase readiness. Do not merge the draft to activate it before following [the release and rollback runbook](ops/release-readiness.md). Before a future merge, verify **Pages > Build and deployment > Source** is **GitHub Actions**; branch-based publishing bypasses the release gate. The existing production workflow and repository settings are not changed by the draft. Add these repository Actions variables under **Settings > Secrets and variables > Actions > Variables**:
 
 - `VITE_FIREBASE_API_KEY`
 - `VITE_FIREBASE_AUTH_DOMAIN`
@@ -58,3 +58,18 @@ The Vite base path is set to `/BKK-CUTZ/` for this repository. If the repository
 ## Device Compatibility
 
 Keep the Firestore reader contract documented in `README.txt` unchanged during the UI migration: the POS watches `reader_scans`, performs check-in, and writes the result under `reader_results/{scanId}` for the ESP32 reader.
+
+## Backup and recovery (experimental)
+
+Follow [the recovery runbook](ops/disaster-recovery.md). The automated test exports and imports only the fixed local demo project with synthetic data. Production cloud backup schedules and recovery cutover require explicit owner review and authorization; do not deploy `firebase.recovery.json` or the demo Storage rules.
+
+
+Phase 9 integrated workflow rehearsal: [Acceptance check](ops/acceptance-check.md).
+
+Phase 10: [Release readiness, cutover, and rollback](ops/release-readiness.md).
+
+Phase 11: [Browser QA and interrupted checkout recovery](ops/browser-rehearsal.md).
+
+## Dependency security (Phase 12)
+
+Run `npm run audit:dependencies` to review the three committed npm lockfiles (app including dev, Functions, and browser rehearsal). Any known findings or registry errors block the new CI release job. See [dependency review and limitations](ops/dependency-security.md). No automatic upgrades or deployment.

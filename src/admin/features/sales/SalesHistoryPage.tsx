@@ -3,10 +3,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AppSelect } from "../../components/AppSelect";
 import { AdminDateNavigator, adminDateLabel } from "../../components/AdminDateNavigator";
 import { bangkokBusinessDate } from "../../../shared/domain/cash-closing";
-import { historyAmounts, historyServices } from "../../../shared/domain/pos-history";
+import { historyAmounts, historyServices, recordedSaleSatang } from "../../../shared/domain/pos-history";
 import { isVoidedTransaction } from "../../../shared/domain/transaction-status";
 import { listBranches, type BranchRecord } from "../../../shared/firebase/repositories/branches";
 import { listTransactionsByDate, type TransactionHistoryRecord } from "../../../shared/firebase/repositories/transactions";
+import { listLateSales, type LateReceipt } from "../../../shared/firebase/repositories/pending-sale-review";
 import "./sales-history.css";
 
 type BillFilter = "all" | "active" | "voided";
@@ -36,10 +37,8 @@ const time = (input: unknown) => {
 };
 // Exactly the same definition of recorded sales as the existing dashboard:
 // service revenue + tips; voided transactions never count.
-const saleAmount = (row: TransactionHistoryRecord) => {
-  const amounts = historyAmounts(row);
-  const value = amounts.serviceTotal + amounts.tipAmount;
-  return Number.isFinite(value) ? value : 0;
+const saleText = (row: TransactionHistoryRecord) => {
+  try { return money(recordedSaleSatang(row) / 100); } catch { return "—"; }
 };
 const shortId = (id: string) => id.length <= 20 ? id : id.slice(0, 8) + "…" + id.slice(-6);
 
@@ -48,13 +47,22 @@ export function SalesHistoryPage() {
   const [dateKey, setDateKey] = useState(() => bangkokBusinessDate());
   const [branches, setBranches] = useState<BranchRecord[]>([]);
   const [transactions, setTransactions] = useState<TransactionHistoryRecord[]>([]);
+  const [refresh,setRefresh]=useState(0);
+  const [late,setLate]=useState<LateReceipt[]>([]);
+  const [lateDate,setLateDate]=useState("");
+  const [lateError,setLateError]=useState("");
+  useEffect(()=>{
+    let live=true;setLateDate("");setLateError("");
+    void listLateSales(dateKey,dateKey).then(rows=>{if(live){setLate(rows);setLateDate(dateKey);}})
+      .catch(()=>{if(live)setLateError("โหลดรายรับตกหล่นไม่ได้ กรุณาลองใหม่");});
+    return()=>{live=false;};
+  },[dateKey,refresh]);
   const [loadedDate, setLoadedDate] = useState("");
   const [branchFilter, setBranchFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState<BillFilter>("all");
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [refresh, setRefresh] = useState(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
 
@@ -73,6 +81,7 @@ export function SalesHistoryPage() {
     void Promise.all([listTransactionsByDate(dateKey), listBranches()])
       .then(([rows, branchRows]) => {
         if (!live) return;
+        rows.filter(row => !isVoidedTransaction(row)).forEach(recordedSaleSatang);
         setTransactions(rows);
         setBranches(branchRows);
         setLoadedDate(dateKey);
@@ -101,9 +110,11 @@ export function SalesHistoryPage() {
     () => current.filter((row) => branchFilter === "all" || row.branchId === branchFilter),
     [current, branchFilter],
   );
+  const lateRows=lateDate===dateKey&&!lateError?late.filter(row=>branchFilter==="all"||row.branchId===branchFilter):[];
+  const lateTotal=lateRows.reduce((n,row)=>n+Math.round(row.grandTotal*100),0)/100;
   const active = branchTransactions.filter((row) => !isVoidedTransaction(row));
   const cancelled = branchTransactions.length - active.length;
-  const totalSales = active.reduce((sum, row) => sum + saleAmount(row), 0);
+  const totalSales = active.reduce((sum, row) => sum + recordedSaleSatang(row), 0) / 100;
 
   const filtered = useMemo(() => {
     const term = search.trim().toLocaleLowerCase("th");
@@ -174,7 +185,7 @@ export function SalesHistoryPage() {
 
       <section className="sales-overview" aria-label="สรุปยอดขายวันที่เลือก">
         <div className="sales-revenue">
-          <div className="sales-revenue-title"><span>ยอดขายรวม</span><i className="fa-solid fa-chart-line" aria-hidden="true" /></div>
+          <div className="sales-revenue-title"><span>ยอดขายจากบิลเดิม</span><i className="fa-solid fa-chart-line" aria-hidden="true" /></div>
           <strong>{!loading && loadedDate === dateKey && !error ? money(totalSales) : "—"}</strong>
           <p>ค่าบริการและทิป · ไม่รวมรายการยกเลิก</p>
         </div>
@@ -190,6 +201,18 @@ export function SalesHistoryPage() {
         </div>
       </section>
 
+      <section className="sales-history ui-section" aria-label="รายรับตกหล่น">
+        <div className="sales-history-head ui-section-header"><div><h3>รายรับตกหล่นหลังปิดบัญชี</h3><p>แยกจากบิลเดิมและยอดปิดเงินสด ไม่ได้บันทึกซ้ำในบิล POS</p></div>
+          <strong>{lateDate===dateKey&&!lateError?money(lateTotal):"—"}</strong>
+        </div>
+        {lateError?<p role="alert">{lateError}</p>:lateDate!==dateKey?<p>กำลังโหลด...</p>:<>
+          {!loading&&!error&&loadedDate===dateKey&&<p>ยอดรับรวมบิลเดิมและรายรับตกหล่น: <strong>{money(totalSales+lateTotal)}</strong></p>}
+          {lateRows.length===0?<p>ไม่มีรายรับตกหล่น</p>:<div className="sales-list ui-row-list">{lateRows.map(row=><div className="ui-list-row" key={row.id}>
+            <div><strong>บิล {shortId(row.id)}</strong><span>{row.barberName} · {row.branchName}</span><small>{paymentName(row.paymentMethod)} · รอบเดิม {row.payoutMode==="unpaid_include"?"รวมค่ามือ": "ตรวจสอบการจ่ายแล้ว"}</small></div>
+            <strong>{money(row.grandTotal)}</strong>
+          </div>)}</div>}
+        </>}
+      </section>
       <section className="sales-history ui-section" aria-labelledby="sales-history-title">
         <div className="sales-history-head ui-section-header">
           <div>
@@ -250,7 +273,7 @@ export function SalesHistoryPage() {
                     <small>{paymentName(row.paymentMethod)} · {time(row.createdAt)}</small>
                   </span>
                   <span className="sales-row-side">
-                    <strong className={voided ? "is-voided" : ""}>{money(saleAmount(row))}</strong>
+                    <strong className={voided ? "is-voided" : ""}>{saleText(row)}</strong>
                     <span className={voided ? "sales-state is-voided" : "sales-state is-active"}>
                       {voided ? "ยกเลิก" : "สำเร็จ"}
                     </span>
@@ -286,7 +309,7 @@ export function SalesHistoryPage() {
             <div className="sales-receipt-scroll">
               <div className="sales-receipt-hero">
                 <span>ยอดเงินในบิล</span>
-                <strong>{money(saleAmount(selected))}</strong>
+                <strong>{saleText(selected)}</strong>
                 <span className={selectedVoided ? "sales-state is-voided" : "sales-state is-active"}>
                   {selectedVoided ? "ยกเลิกแล้ว · ไม่รวมในยอดขาย" : "บิลสำเร็จ"}
                 </span>
@@ -310,7 +333,7 @@ export function SalesHistoryPage() {
               <div className="sales-receipt-totals">
                 <div><span>ค่าบริการ</span><strong>{money(historyAmounts(selected).serviceTotal)}</strong></div>
                 <div><span>ทิป</span><strong>{money(historyAmounts(selected).tipAmount)}</strong></div>
-                <div className="sales-receipt-total"><span>รวม</span><strong>{money(saleAmount(selected))}</strong></div>
+                <div className="sales-receipt-total"><span>รวม</span><strong>{saleText(selected)}</strong></div>
               </div>
               {selectedVoided && <section className="sales-void-details" aria-label="ข้อมูลการยกเลิก">
                 <h4><i className="fa-solid fa-ban" aria-hidden="true" /> รายการยกเลิก</h4>
