@@ -44,6 +44,8 @@ export function PosWorkspace({ branch }: { branch: PosBranch }) {
   const appRef = useRef<HTMLElement>(null);
   const [services, setServices] = useState<ServiceRecord[]>([]);
   const [catalogReady, setCatalogReady] = useState(false);
+  const [catalogError, setCatalogError] = useState("");
+  const [catalogAttempt, setCatalogAttempt] = useState(0);
   const [error, setError] = useState("");
   const [barber, setBarber] = useState<Barber | null>(null);
   const [checkout, setCheckout] = useState<Checkout | null>(null);
@@ -57,10 +59,12 @@ export function PosWorkspace({ branch }: { branch: PosBranch }) {
   const [now, setNow] = useState(() => new Date().toISOString());
   useEffect(() => {
     let live = true;
+    setCatalogReady(false);
+    setCatalogError("");
     void listServicesByGroup(branch.serviceGroup).then((rows) => { if (live) { setServices(rows.filter((row) => row.active === true)); setCatalogReady(true); } })
-      .catch((issue: unknown) => { if (live) setError(issue instanceof Error ? issue.message : "โหลดบริการไม่สำเร็จ"); });
+      .catch((issue: unknown) => { if (live) setCatalogError(issue instanceof Error ? issue.message : "โหลดบริการไม่สำเร็จ"); });
     return () => { live = false; };
-  }, [branch.serviceGroup]);
+  }, [branch.serviceGroup, catalogAttempt]);
   useEffect(() => { const timer = window.setInterval(() => setNow(new Date().toISOString()), 1000); return () => window.clearInterval(timer); }, []);
   useEffect(() => {
     const header = headerRef.current;
@@ -147,7 +151,9 @@ export function PosWorkspace({ branch }: { branch: PosBranch }) {
     setLogoutConfirm(false);
     try { await logout(); } catch { setError("ออกจากระบบไม่สำเร็จ"); }
   }
-  const ready = attendance.ready && catalogReady;
+  // The barber step only needs attendance; the service/price step still
+  // waits for the full catalog. No pricing or checkout uses a partial load.
+  const ready = attendance.ready;
   return <main id="mainApp" ref={appRef} className="app"><header ref={headerRef} className="app-header">
     <div><div className="system-brand">BKK-CUTZ</div><div className="system-subbrand">BARBER POS SYSTEM</div></div>
     <div className="branch-block"><svg className="branch-pin" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s6-5.2 6-11a6 6 0 1 0-12 0c0 5.8 6 11 6 11Z" /><circle cx="12" cy="10" r="2" /></svg><div><div className="branch-caption">สาขาปัจจุบัน</div><strong>{branch.name || branch.id}</strong></div></div>
@@ -175,7 +181,14 @@ export function PosWorkspace({ branch }: { branch: PosBranch }) {
     {ready && !journal.error && (!pendingSale || checkout || transaction) && <>
       <section id="barberPage" className={`page${barber || transaction ? " hidden" : ""}`}>
 <div id="barberReactRoot"><BarberSelectionPage barbers={attendance.barbers} onSelect={selectBarber} onOpenShift={() => setShift(true)} /></div></section>
-      {barber && !transaction && <section id="servicePage" className={`page${paymentScan ? " hidden" : ""}`}><div id="serviceReactRoot"><ServiceSelectionPage key={barber.id} services={services} barber={barber} onBack={reset} onCheckout={(services) => { setPaymentScan(false); setCheckout({ barber, services }); }} /></div></section>}
+      {barber && !transaction && <section id="servicePage" className={`page${paymentScan ? " hidden" : ""}`}><div id="serviceReactRoot">
+        {catalogReady ? <ServiceSelectionPage key={barber.id} services={services} barber={barber} onBack={reset} onCheckout={(services) => { setPaymentScan(false); setCheckout({ barber, services }); }} />
+          : <div className="payment-page-card">
+              <button className="secondary-button" type="button" onClick={reset}>กลับไปเลือกช่าง</button>
+              {catalogError ? <><div className="error-box" role="alert">{catalogError}</div><button className="primary-button" type="button" onClick={() => setCatalogAttempt(n => n + 1)}>ลองโหลดบริการใหม่</button></>
+                : <LoadingScreen message="กำลังโหลดบริการ..." spinnerClassName="loading-spinner" />}
+            </div>}
+      </div></section>}
       {checkout && <PaymentPage branch={branch} checkout={checkout} onCancel={() => setCheckout(null)} onBusy={setBusy} onBeforeSave={stageSale} canReview={Boolean(pendingSale)} onReview={reset} onScanChange={setPaymentScan} onSuccess={(saved) => { setTransaction(saved); setCheckout(null); setBusy(false); window.scrollTo({ top: 0, behavior: "smooth" }); }} />}
     </>}
     {transaction && <section id="successPage" className="page"><TransactionSummary transaction={transaction} onDone={finishSale} />{recoveryError && <div className="error-box" role="alert">{recoveryError}</div>}</section>}

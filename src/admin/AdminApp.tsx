@@ -1,17 +1,34 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Component, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { User } from "firebase/auth";
 import { NotificationCenter } from "./components/NotificationCenter";
 import { DashboardPage } from "./features/dashboard/DashboardPage";
-import { BarbersPage } from "./features/barbers/BarbersPage";
-import { WithdrawalsPage } from "./features/withdrawals/WithdrawalsPage";
-import { PayrollPage } from "./features/payouts/PayrollPage";
-import { PendingSaleReviewsPage } from "./features/pending-sales/PendingSaleReviewsPage";
-import { AdjustmentsPage } from "./features/adjustments/AdjustmentsPage";
-import { SalesHistoryPage } from "./features/sales/SalesHistoryPage";
+// Keep feature styles in their existing order. Load non-home JS only on navigation.
+import "./components/admin-date-navigator.css";
+import "./features/withdrawals/withdrawals.css";
+import "./features/payouts/payroll.css";
+import "./features/pending-sales/pending-sales.css";
+import "./features/adjustments/adjustments.css";
+import "./features/sales/sales-history.css";
 import { LoadingScreen } from "../shared/components/LoadingScreen";
 import { login, logout, watchAuth } from "../shared/firebase/auth";
 import { getUserProfile } from "../shared/firebase/repositories/identity";
 import "./admin-reset.css";
+
+const BarbersPage = lazy(() => import("./features/barbers/BarbersPage").then(m => ({ default: m.BarbersPage })));
+const WithdrawalsPage = lazy(() => import("./features/withdrawals/WithdrawalsPage").then(m => ({ default: m.WithdrawalsPage })));
+const PayrollPage = lazy(() => import("./features/payouts/PayrollPage").then(m => ({ default: m.PayrollPage })));
+const PendingSaleReviewsPage = lazy(() => import("./features/pending-sales/PendingSaleReviewsPage").then(m => ({ default: m.PendingSaleReviewsPage })));
+const AdjustmentsPage = lazy(() => import("./features/adjustments/AdjustmentsPage").then(m => ({ default: m.AdjustmentsPage })));
+const SalesHistoryPage = lazy(() => import("./features/sales/SalesHistoryPage").then(m => ({ default: m.SalesHistoryPage })));
+
+class PageLoadBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() {
+    if (this.state.failed) return <section className="ui-page" role="alert"><p>เปิดหน้านี้ไม่สำเร็จ กรุณาลองใหม่</p><button className="ui-button-secondary" type="button" onClick={() => window.location.reload()}>โหลดหน้าใหม่</button></section>;
+    return this.props.children;
+  }
+}
 
 type AdminPage = "dashboard" | "barbers" | "withdrawals" | "payroll" | "sales" | "adjustments" | "pending-sales";
 const pageFromHash = (): AdminPage => window.location.hash === "#admin-pending-sales" ? "pending-sales"
@@ -39,6 +56,23 @@ export function AdminApp() {
   const [loginPending, setLoginPending] = useState(false);
   const menu = useRef<HTMLDialogElement>(null);
   const hamburger = useRef<HTMLButtonElement>(null);
+  const shell = useRef<HTMLDivElement>(null);
+  const topbar = useRef<HTMLElement>(null);
+
+  useLayoutEffect(() => {
+    const header = topbar.current;
+    const root = shell.current;
+    if (!header || !root) return;
+    const measure = () => root.style.setProperty("--admin-mobile-header-height", `${header.getBoundingClientRect().height}px`);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(header);
+    return () => observer.disconnect();
+  }, [user]);
+
+  useLayoutEffect(() => {
+    if (user) window.scrollTo({ top: 0, behavior: "auto" });
+  }, [page, user]);
 
   useEffect(() => watchAuth(async (nextUser) => {
     if (!nextUser) {
@@ -73,7 +107,7 @@ export function AdminApp() {
       dialog.showModal();
     } else if (!menuOpen && dialog.open) {
       dialog.close();
-      hamburger.current?.focus();
+      hamburger.current?.focus({ preventScroll: true });
     }
   }, [menuOpen, user]);
 
@@ -133,7 +167,7 @@ export function AdminApp() {
   }
 
   return (
-    <div className="admin-reset-shell">
+    <div className="admin-reset-shell" ref={shell}>
       <aside className="admin-reset-desktop-sidebar" aria-label="แถบเมนู Admin">
         <div className="admin-reset-sidebar-content">
           <div className="admin-reset-sidebar-title">เมนูระบบ</div>
@@ -173,7 +207,7 @@ export function AdminApp() {
         </div>
       </aside>
 
-      <header className="admin-reset-topbar">
+      <header ref={topbar} className="admin-reset-topbar">
         <button
           ref={hamburger}
           type="button"
@@ -216,11 +250,15 @@ export function AdminApp() {
           : page === "withdrawals" ? "รายการเบิกเงิน"
           : page === "payroll" ? "จ่ายเงินช่าง" : page === "adjustments" ? "ปรับยอดย้อนหลัง" : page === "pending-sales" ? "ตรวจสอบบิลค้าง" : "ประวัติการขาย"
       }>
+        <PageLoadBoundary key={page}>
+          <Suspense fallback={<section className="ui-page" role="status"><LoadingScreen message="กำลังเปิดหน้า..." spinnerClassName="spinner" /></section>}>
         {page === "dashboard" ? <DashboardPage />
           : page === "barbers" ? <BarbersPage />
           : page === "withdrawals" ? <WithdrawalsPage />
           : page === "payroll" ? <PayrollPage admin={{ uid: user.uid, email: user.email }} />
           : page === "adjustments" ? <AdjustmentsPage /> : page === "pending-sales" ? <PendingSaleReviewsPage /> : <SalesHistoryPage />}
+          </Suspense>
+        </PageLoadBoundary>
       </main>
 
       <dialog

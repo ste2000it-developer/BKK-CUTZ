@@ -802,3 +802,36 @@
     .admin-reset-shell .ab-dialog[open] { animation: ab-sheet-in 310ms cubic-bezier(.22,1,.36,1) both; }
   }
 }
+
+/* Match the POS system-bar behavior without altering the desktop layout.
+   Reserve the measured fixed header, including the iOS safe area. */
+html.admin-ipad { background: #111111; }
+@media (max-width: 1023px) {
+  .admin-reset-shell {
+    --admin-mobile-header-height: calc(76px + env(safe-area-inset-top, 0px));
+    padding-top: var(--admin-mobile-header-height);
+  }
+  .admin-reset-shell .admin-reset-topbar {
+    position: fixed;
+    inset: 0 0 auto;
+    z-index: 90;
+    padding-top: calc(18px + env(safe-area-inset-top, 0px));
+    background: #111111;
+  }
+  .admin-reset-shell .admin-reset-canvas {
+    min-height: calc(100dvh - var(--admin-mobile-header-height));
+    scroll-margin-top: var(--admin-mobile-header-height);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .admin-reset-shell .admin-reset-menu-content {
+    padding-top: calc(12px + env(safe-area-inset-top, 0px));
+    padding-bottom: max(12px, env(safe-area-inset-bottom, 0px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
+@media (max-width: 600px) {
+  .admin-reset-shell .admin-reset-topbar {
+    padding-top: calc(10px + env(safe-area-inset-top, 0px));
+  }
+}

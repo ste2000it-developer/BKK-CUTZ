@@ -152,7 +152,17 @@ try{
   assert.equal(await pos.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith("bkk-cutz:pending-sale:")).length),0);
   pass("server committed but response lost: reload + exact replay, including receipt reload");
 
+  // Rehearse the reported small-screen case: the prior service screen
+  // scrolls to its confirmation button, but the new QR must be in view.
+  await pos.setViewportSize({width:390,height:680});
   await newCart(pos);await pos.getByRole("button",{name:/สแกนจ่าย/}).click();
+  await expect(pos.locator("#qrPage .qr-box")).toBeVisible(wait);
+  await expect.poll(()=>pos.evaluate(()=>{
+    const qr=document.querySelector("#qrPage .qr-box")?.getBoundingClientRect();
+    const header=document.querySelector(".app > .app-header")?.getBoundingClientRect();
+    return !!qr&&!!header&&qr.top>=header.bottom-1&&qr.bottom<=innerHeight+1;
+  }),wait).toBe(true);
+  pass("phone scan transition displays the QR inside the viewport below the fixed header before further interaction");
   await pos.getByRole("button",{name:"+ เพิ่มทิป"}).click();await pos.getByLabel("จำนวนทิป").fill("30");
   const png=await pos.evaluate(()=>{const c=document.createElement("canvas");c.width=32;c.height=24;const x=c.getContext("2d");x.fillStyle="#888";x.fillRect(0,0,32,24);return c.toDataURL("image/png").split(",")[1];});
   await pos.locator('input[type="file"]').setInputFiles({name:"synthetic.png",mimeType:"image/png",buffer:Buffer.from(png,"base64")});
@@ -165,6 +175,7 @@ try{
   await expect(pos.locator(".history-item")).toHaveCount(3,wait);
   await pos.getByRole("button",{name:"ปิดประวัติ"}).click();
   pass("actual browser canvas compression, demo Storage, scan checkout and POS history");
+  await pos.setViewportSize({width:1024,height:768});
 
   const adminContext=await safeContext({width:1280,height:800});page=await adminContext.newPage();page.setDefaultTimeout(25000);
   page.on("pageerror",e=>console.log("ADMIN PAGE ERROR: "+e.message));
@@ -200,6 +211,22 @@ try{
   await page.locator('dialog a[href="#admin-dashboard"]').click();
   await expect(page.getByRole("heading",{name:"ภาพรวมร้าน"})).toBeVisible(wait);
   pass("Admin desktop sales/detail and mobile drawer navigation");
+  await expect.poll(()=>page.evaluate(()=>{
+    const h=document.querySelector(".admin-reset-topbar").getBoundingClientRect();
+    const main=document.querySelector(".admin-reset-canvas").getBoundingClientRect();
+    return h.top>=-1&&main.top>=h.bottom-1;
+  }),wait).toBe(true);
+  await page.setViewportSize({width:390,height:650});
+  await page.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight));
+  await expect.poll(()=>page.evaluate(()=>{
+    const h=document.querySelector(".admin-reset-topbar").getBoundingClientRect();
+    return h.top>=-1&&h.bottom>0&&getComputedStyle(document.querySelector(".admin-reset-topbar")).position==="fixed";
+  }),wait).toBe(true);
+  await page.getByRole("button",{name:"เปิดเมนู"}).click();
+  await page.locator('dialog a[href="#admin-dashboard"]').click();
+  await expect(page.getByRole("button",{name:"เปิดเมนู"})).toBeVisible(wait);
+  assert.equal(await page.locator('meta[name="apple-mobile-web-app-status-bar-style"]').getAttribute("content"),"black");
+  pass("phone Admin fixed header remains usable after scrolling; status-bar metadata matches POS");
   assert.equal((await sales()).length,3);assert.equal((await sales()).reduce((n,r)=>n+r.grandTotal,0),330);
 
   // Independent browser contexts model different devices, intentionally sharing one branch account.

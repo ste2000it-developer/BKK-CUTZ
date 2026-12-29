@@ -37,12 +37,18 @@ export function NotificationCenter({ userId }: { userId: string }) {
   }, []);
 
   useEffect(() => {
-    setError(""); setReady(false); setCount(null);
+    setError(""); setCount(null);
     const fail = () => setError("โหลดการแจ้งเตือนไม่สำเร็จ กรุณาลองใหม่");
-    const stopHistory = watchAdminNotifications((next) => { setRows(next); setReady(true); }, fail);
-    const stopUnread = watchAdminUnread(setCount, fail);
-    return () => { stopHistory(); stopUnread(); };
+    return watchAdminUnread(setCount, fail);
   }, [attempt]);
+
+  useEffect(() => {
+    // The badge is live from startup; the 50-item history is only needed
+    // when the notification panel is actually opened.
+    if (!open) return;
+    setReady(false);
+    return watchAdminNotifications((next) => { setRows(next); setReady(true); }, () => setError("โหลดการแจ้งเตือนไม่สำเร็จ กรุณาลองใหม่"));
+  }, [open, attempt]);
 
   useEffect(() => {
     let live = true;

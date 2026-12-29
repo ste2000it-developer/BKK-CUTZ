@@ -36,18 +36,34 @@ export function createAttendanceSession(branch: PosBranch, update: (barbers: Bar
     return { barber, alreadyActive };
   }
   const ready = (async () => {
-    barbers = await repo.listActiveBarbers();
-    assertLive();
-    await new Promise<void>((resolve, reject) => {
-      cancelReady = () => reject(new Error("POS session ended"));
-      stopPresence = repo.watchPresence(branch.id, (rows) => {
-        if (disposed) return;
-        const ids = new Set(rows.filter((row) => row.active === true && row.dateKey === workDate()).map((row) => row.barberId));
-        active = barbers.filter((row) => ids.has(row.id));
-        update(active);
-        resolve();
-      }, (error) => { report(error); reject(error); });
-    });
+    // Fetch independent sources together, without exposing a partial roster.
+    // The reader still starts only after the full attendance session is ready.
+    let latest: Parameters<Parameters<AttendanceDependencies["watchPresence"]>[1]>[0] = [];
+    let rosterReady = false;
+    const applyPresence = () => {
+      const ids = new Set(latest.filter((row) => row.active === true && row.dateKey === workDate()).map((row) => row.barberId));
+      active = barbers.filter((row) => ids.has(row.id));
+      update(active);
+    };
+    try {
+      const directory = repo.listActiveBarbers();
+      const presence = new Promise<void>((resolve, reject) => {
+        cancelReady = () => reject(new Error("POS session ended"));
+        stopPresence = repo.watchPresence(branch.id, (rows) => {
+          if (disposed) return;
+          latest = rows;
+          if (rosterReady) applyPresence();
+          resolve();
+        }, (error) => { report(error); reject(error); });
+      });
+      [barbers] = await Promise.all([directory, presence]);
+      assertLive();
+      rosterReady = true;
+      applyPresence();
+    } catch (error) {
+      if (!disposed) { stopPresence(); stopPresence = () => {}; }
+      throw error;
+    }
     assertLive();
     const gate = createScanGate();
     let initial = true;

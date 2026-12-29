@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("../../../shared/firebase/repositories/attendance", () => ({}));
 import { createAttendanceSession, type AttendanceDependencies } from "./session";
-import { attendanceId, barberByPin, type Presence, type ReaderScan } from "../../../shared/domain/pos-attendance";
+import { attendanceId, barberByPin, localDateKey, type Presence, type ReaderScan } from "../../../shared/domain/pos-attendance";
 import { bangkokBusinessDate, type CashClosingInput } from "../../../shared/domain/cash-closing";
 
 const branch = { id: "b1", name: "Branch", serviceGroup: "g1" };
@@ -66,9 +66,23 @@ describe("attendance session contract", () => {
     expect(f.repo.saveCheckIn).toHaveBeenCalledOnce(); expect(f.repo.saveReaderResult).not.toHaveBeenCalled();
     expect(f.update).not.toHaveBeenCalled();
   });
-  it("cannot attach listeners after disposal during loading", async () => {
-    const f = fixture(); f.session.dispose(); await expect(f.session.ready).rejects.toThrow("session ended");
-    expect(f.repo.watchPresence).not.toHaveBeenCalled();
+  it("starts the presence listener in parallel, but unsubscribes on disposal and never starts the reader", async () => {
+    const f = fixture();
+    expect(f.repo.listActiveBarbers).toHaveBeenCalledOnce();
+    expect(f.repo.watchPresence).toHaveBeenCalledOnce();
+    expect(f.update).not.toHaveBeenCalled();
+    f.session.dispose(); await expect(f.session.ready).rejects.toThrow("session ended");
+    expect(f.stopPresence).toHaveBeenCalledOnce();
+    expect(f.repo.watchReaderScans).not.toHaveBeenCalled();
+    expect(f.update).not.toHaveBeenCalled();
+  });
+  it("uses the latest presence even when the directory is still loading", async () => {
+    const f = fixture();
+    f.presence([{ barberId: barber.id, active: true, dateKey: localDateKey() } as Presence]);
+    expect(f.update).not.toHaveBeenCalled();
+    await f.session.ready;
+    expect(f.update).toHaveBeenLastCalledWith([barber]);
+    f.session.dispose();
   });
   it("keeps attendance IDs and duplicate PIN errors", () => {
     expect(attendanceId("branch", "barber", "2026-10-02")).toBe("2026-10-02_branch_barber");
